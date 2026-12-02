@@ -15,7 +15,7 @@
 %%   --n N             只跑前 N 题（缺省全部 1000）
 %%   --methods L       逗号分隔：bm25（只用初召）、sag2（流水线）（缺省 bm25,sag2）
 %%   --preset P        paper | tool | compact（缺省 paper）
-%%   --style S         paper（name_mode phrase、正文 df、BM25F 字段合分、jieba 搜索模式 + 拉丁连写词）| compact（token、缺省 df、名字表 = 语料大写名字）
+%%   --style S         paper（name_mode phrase、正文 df、BM25F 字段合分、英文口径切词：英文虚词短表 + 去重音 + 拉丁连写词）| compact（token、缺省 df、名字表 = 语料大写名字）
 %%   --judge J         none（不判分，退成检索序）| gold（合成打分器：支持段落 0.95、其余 0.02——只核机制，量的是上限）|
 %%                     mod:M（宿主模块 M:judge() -> 打分器 map，真打分器从这里接）（缺省 none）
 %%   --judge-concurrency N   mod: 打分器的批并发（with_concurrency，缺省 10，同论文）
@@ -134,8 +134,9 @@ cases(Questions, Corpus, N) ->
 
 %% ---- 后端 ----
 
+%% 论文口径 = 英文口径（贴近 FTS5 unicode61：内置英文虚词短表、去重音，不带 jieba 词典）+ 拉丁连写词（论文附录 D）。
 segmenter(paper, _Corpus) ->
-    bitcask_sag_segment:segmenter(#{dict => bitcask_sag_segment:dict(), mode => search, latin => keep_connected});
+    bitcask_sag_segment:segmenter(#{stop_words => english, fold => true, latin => keep_connected});
 segmenter(compact, Corpus) ->
     Names = bitcask_sag_fuse:dedupe(lists:append([bitcask_sag_terms:latin_names(<<(maps:get(<<"title">>, D))/binary, ". ",
                                                                                   (maps:get(<<"text">>, D))/binary>>)

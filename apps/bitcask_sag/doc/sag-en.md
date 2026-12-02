@@ -158,7 +158,8 @@ The budget is sized for CPU judges (both host applications converged on these nu
   question are added to the initial query the same way; ② a multi-word bridge term with no hits among unvisited units falls back to its
   longest sub-phrase that is a unit title and has new hits (the hits' `why` is that sub-phrase).
 - The matching paper-style backend: `bitcask_sag_bitcask:open(Dir, #{name_mode => phrase, df_field => body, field_scoring => bm25f,
-  segmenter => one with latin => keep_connected})` (§6.1). With a `phrase_names` backend the pipeline's question terms don't merge multi-word names (their words
+  segmenter => S})` (§6.1), for English corpora with `S = bitcask_sag_segment:segmenter(#{stop_words => english, fold => true,
+  latin => keep_connected})` (§8, English profile). With a `phrase_names` backend the pipeline's question terms don't merge multi-word names (their words
   become question terms) and bridge-term segmentation also recognises capitalised names in the seed text and the question.
 
 ## 5. Judges
@@ -199,7 +200,7 @@ version). Capabilities `[df, fields, titles]` (plus `phrase_names` with `name_mo
 | `name_mode` | `token` | `phrase` (paper style) ⇒ the words of multi-word names are indexed separately; at query time a multi-word name matches as a phrase (consecutive positions) and its df is the phrase hit count; CJK names stay whole tokens on both sides |
 | `phrase_df_cap` | 10000 | count phrase df up to this many units (the cap is used when reached) |
 | `df_field` | `default` | `body` ⇒ `term_stats` df counts the body only (paper style); N is still the unit count |
-| `field_scoring` | `per_field` | how any-term field search combines fields: `per_field` = `bitcask:search_fields` (each field scored with its own BM25, weighted sum — boosting the title over-weights it); `bm25f` = `bitcask:search_fields_bm25f` (libbitcask 15.0.0: field term frequencies combined first, one saturation; paper / FTS5 style). `attach/1` takes it too |
+| `field_scoring` | `bm25f` | how any-term field search combines fields: `bm25f` = `bitcask:search_fields_bm25f` (libbitcask 15.0.0: field term frequencies combined first, one saturation; paper / FTS5 style; the default after 15.0.0); `per_field` = `bitcask:search_fields` (each field scored with its own BM25, weighted sum — boosting the title over-weights it; the 15.0.0 default). `attach/1` takes it too |
 | `allow_segmenter_change` | `false` | the directory records the segmenter fingerprint (mode / latin / stop words / dictionary, not the name list) and `name_mode`; a mismatch gives `{error, {segmenter_mismatch, Stored, Given}}`; `true` ⇒ overwrite the record (rebuilding is up to the host) |
 
 - The store holds segmenter tokens in an encoded form (a-z, 0-9 and CJK unified ideographs as is, everything else `_xxxx`), so index terms
@@ -280,6 +281,15 @@ applications.
   dictionary — same as bitcask's `jieba` analyzer, checked token for token).
 - `latin`: `split` (default, `half-ounce` ⇒ half, ounce) | `keep_connected` (paper appendix D: strings joined by `-` `.` give their parts
   plus the whole, `A.H.G.` ⇒ `a.h.g`, `C++` is one token).
+- `stop_words`: `dict` (default, the dictionary's stop list — jieba's has 618 English entries including content words such as first / name /
+  major / found / one, so English queries lose words) | `english` (the built-in short list of English function words,
+  `english_stop_words/0`, replacing the dictionary's) | `none`. Extra `stop` words are added in all three cases. Affects query terms only
+  (plus single-character merging for Han text without a dictionary).
+- `fold`: `true` ⇒ strip diacritics (`café` ⇒ `cafe`) on both the index and the query side (like FTS5 unicode61's remove_diacritics); the
+  name list is folded too.
+- **English profile**: `segmenter(#{stop_words => english, fold => true})` (no dictionary; add `latin => keep_connected` for paper
+  appendix D) is close to FTS5 unicode61. On MuSiQue the BM25F initial retrieval goes from R@10 52.83 (jieba dictionary and stop list) to
+  55.20, level with the paper's BM25 (FTS5). With default `stop_words` / `fold` the fingerprint is unchanged.
 - `with_names/2`, `without_names/1` (drops multi-word names), `fingerprint/1` (excludes the name list; storage backends check directories
   with it).
 
@@ -311,18 +321,21 @@ memory at startup) —
 - `musique_eval.escript`: the paper's MuSiQue setting (HippoRAG's 1,000-question dev subset + 11,656 passages, one unit each; `--fetch`
   downloads to `~/.cache/bitcask-sag-eval`). Methods `bm25` (initial retrieval only) / `sag2`; judges `none` / `gold` (synthetic:
   supporting passages 0.95, others 0.02 — checks the mechanics only) / `mod:M` (`M:judge()` supplies a real judge). Readings on
-  2026-12-02 (paper-style backend, `field_scoring => bm25f`):
+  2026-12-02 (paper-style backend: `field_scoring => bm25f`, English-profile segmenter):
 
   | Method | R@1 | R@2 | R@5 | R@10 | AE@10 | Judgments / q |
   |---|---|---|---|---|---|---|
-  | bm25 | 26.73 | 35.29 | 45.42 | 52.83 | 16.70 | — |
-  | sag2 + gold judge | 40.11 | 77.38 | 90.61 | 90.61 | 78.60 | 268 |
+  | bm25 | 28.25 | 37.91 | 47.72 | 55.20 | 19.10 | — |
+  | sag2 + gold judge | 40.26 | 77.81 | 91.12 | 91.12 | 79.00 | 272 |
   | paper BM25 / SAG2 (Jev) | 28.71 / 34.30 | 37.50 / 62.18 | 47.66 / 80.68 | 54.50 / 86.62 | — / 69.50 | — / ~331 |
 
   The gold judge is an upper-bound style synthetic criterion and not comparable with Jev; it shows that with correct judgments the
-  pipeline brings the whole evidence chain into the top 5. BM25 with per-field scoring (`per_field`) gives R@10 49.53, with BM25F 52.83;
-  the remaining ~1.7 points to the paper (54.50) come from this application's segmentation / query terms (the same BM25F on FTS5-style
-  tokens gives 54.82).
+  pipeline brings the whole evidence chain into the top 5. The BM25 initial retrieval matches the paper
+  (every k within ±0.7). The path there (R@10): per-field scoring (`per_field`) 49.53 → BM25F 52.83 → English-profile segmenter 55.20;
+  most of the last step is the jieba stop list dropping English content words (+2.0 with the short English list), diacritic folding +0.3. Compact-style backend (token names, default df, name list = capitalised names from the corpus): BM25 `per_field` →
+  `bm25f` moves R@1 / R@10 / AE@10 from 24.43 / 47.25 / 11.90 to 22.77 / 47.56 / 13.10 (BM25F helps little here — merging names into
+  single tokens is the weak point); sag2 + gold judge R@5 83.20, AE@10 64.40, p50 about 2.6 s per question (large name list, slow
+  segmentation). The paper preset belongs with the paper-style backend.
 - `scale_bench.escript`: time and judgments of the paper preset on a synthetic corpus (zero-cost fake judge). On 2026-12-02: 10k units
   p50 148 → 127 ms per question (`search_concurrency` 1 → 8), 100k units 282 → 175 ms; judgments per question mean 272 / 338, at most 340
   (paper ≈ 331).

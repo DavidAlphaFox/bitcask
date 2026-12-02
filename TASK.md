@@ -693,6 +693,32 @@ submodule 升至 v3.0.0（三套版本号统一，`SOVERSION` 1 → 3）；本�
 
 ---
 
+## M35 — bitcask_sag 英文口径切词（BM25 初召与论文对齐；15.1.0）
+
+> MuSiQue 上 BM25F 初召 R@10 52.83，比论文（FTS5）54.50 低 1.7。逐项实测（同一后端、只换切词）：jieba 精确 / 搜索模式、拉丁拆分 / 连写都在
+> ±0.1；换掉 jieba 停用词表（英文部分 618 个，含 first / name / major / found / one 等实词，查询丢词）为英文虚词短表 +2.0；去重音 +0.3。
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| **M35-1** | `bitcask_sag_segment`：`stop_words => dict（缺省）| english | none`、`english_stop_words/0`；`fold => true`（入库 / 查询两侧去重音，名字表也折；`with_names` / `without_names` 保留）。指纹只在非缺省时追加 `{stop_words, _}` / `{fold, true}`——缺省指纹与之前逐位相同，已有目录照常打开。 | ✅ |
+| **M35-2** | `title_phrases/2`（bitcask / 内存后端）规范化比不上时按去重音折叠比，fold 切词器下名字修复第 2 条照样认标题。 | ✅ |
+| **M35-3** | 评估脚本论文口径后端改英文口径（`stop_words => english, fold => true, latin => keep_connected`）。MuSiQue：bm25 R@1/2/5/10 = 28.25 / 37.91 / 47.72 / **55.20**（论文 28.71 / 37.50 / 47.66 / 54.50），AE@10 19.10；sag2 + gold R@5 91.12。 | ✅ |
+| **M35-4** | 测试：`bitcask_sag_text_tests` 加 `english_stop_words_test`、`fold_test`、`fingerprint_compat_test`；`bitcask_sag_bitcask_tests` 加 `titles_accent_insensitive_test_`。全量 eunit 774/774、prod、xref、dialyzer 干净。 | ✅ |
+| **M35-5** | 文档：`doc/sag-{zh,en}.md` §4.1 / §8 / §9、CHANGELOG（根与 bitcask_sag，中英）`[Unreleased]`。 | ✅ |
+| **M35-6** | 发版记录（2026-12-02 用户定版本 **15.1.0**，含 M34 + M35）：`vsn` 15.0.0 → 15.1.0（`bitcask`、`bitcask_cypher`、`bitcask_sag` 同版）；CHANGELOG（根、`bitcask_sag`、`bitcask_cypher`，中英）`[Unreleased]` → `[15.1.0] — 2026-12-02`（`bitcask_cypher` 记「没有变化」）；README（中：依赖示例 tag；英：路线图索引、版本列表）；ROADMAP（中英）「15.1.0 落地」。 | ✅ |
+
+---
+
+## M34 — bitcask_sag `field_scoring` 缺省改 `bm25f`（15.1.0）
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| **M34-1** | `bitcask_sag_bitcask:field_scoring/1` 缺省 `per_field` → `bm25f`（用户 2026-12-02 定）；`field_scoring_test_` 的逐字段对照改为显式 `per_field`。别的测试没有依赖旧排序，全量 eunit 770/770 不改即过。 | ✅ |
+| **M34-2** | 重跑 MuSiQue 评估（论文口径 / 紧凑口径两种后端；读数见 `apps/bitcask_sag/doc/sag-zh.md` §9）。 | ✅ |
+| **M34-3** | 文档：`doc/sag-{zh,en}.md` 选项表与 §9、根与 `bitcask_sag` 的 CHANGELOG（中英）`[Unreleased]`。 | ✅ |
+
+---
+
 ## M33 — libbitcask 升级 14.0.0 → 15.0.0：BM25F 多字段检索（15.0.0）
 
 > submodule `f1ccb92` → `810b9c2`（tag `15.0.0`，上游 S83，本库在 SAG2 MuSiQue 评估时报的反馈）。上游 MAJOR：C++ ABI 破坏（SOVERSION 15；

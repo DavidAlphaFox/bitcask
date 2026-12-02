@@ -32,7 +32,7 @@ Bitcask 是一个用 C++23 实现的日志结构键值存储引擎，通过 Erla
 
 ```erlang
 {deps, [{bitcask, {git_subdir, "https://github.com/DavidAlphaFox/bitcask.git",
-                   {tag, "15.0.0"}, "apps/bitcask"}}]}.
+                   {tag, "15.1.0"}, "apps/bitcask"}}]}.
 ```
 
 rebar3 3.14 起支持 `git_subdir`。它会克隆本仓库，在 `apps/bitcask` 执行构建

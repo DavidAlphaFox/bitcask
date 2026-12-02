@@ -64,7 +64,7 @@
 %% phrase_names：多词名字（含空格的词、或按索引切词切成多个词的）在 search / term_stats 里按**短语**（词序列连续出现）处理。
 %% titles：名字修复——
 %%   name_aliases：Terms 里没有词面命中的，若有标题与它去重音折叠后相同且有命中 ⇒ #{Term => 标题写法}；
-%%   title_phrases：给定短语里哪些是语料里某个单元的标题（规范化后比）。
+%%   title_phrases：给定短语里哪些是语料里某个单元的标题（规范化后比，不分重音）。
 -callback name_aliases(State :: term(), Terms :: [binary()]) -> #{binary() => binary()}.
 -callback title_phrases(State :: term(), Phrases :: [binary()]) -> [binary()].
 

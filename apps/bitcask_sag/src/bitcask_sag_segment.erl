@@ -22,12 +22,19 @@
 %%                              各段里长度 ≥ 2、含字母的部分（half ounce half-ounce）；C++ 这类「字母 + ++」整个保留。
 %% 换了这两个开关（或名字表）入库的词就变了，存储后端用 fingerprint/1 记下切词器（bitcask_sag_bitcask）。
 %%
+%% 英文口径（贴近 SQLite FTS5 unicode61 + 短停用词表；论文的 BM25 基线就是它）两个开关，缺省都是之前的行为：
+%%   stop_words => dict | english | none   dict（缺省）= 词典自带的停用词表（jieba 的 stop_words.utf8，英文部分 618 个，含 first / name /
+%%                              major / found / one … 这类实词，英文查询会丢词）；english = 内置的英文虚词短表（english_stop_words/0，
+%%                              替换词典的）；none = 不用词典的。追加的 stop 三种都照加。
+%%   fold => false | true       true = 去重音（NFD 后去掉组合附加符：café ⇒ cafe），入库与查询两侧都做（同 unicode61 的 remove_diacritics）。
+%% 英文语料推荐 segmenter(#{stop_words => english, fold => true})（不带词典）：MuSiQue 上 BM25F 初召 R@10 52.83 ⇒ 55.16。
+%%
 %% 文本都是 UTF-8 binary；切出来的词也是 binary。长度按码点计。
 %% -------------------------------------------------------------------
 -module(bitcask_sag_segment).
 
 -export([max_word/0, oov_idf/0, default_dict_dir/0,
-         load_dict/1, load_dict/2, dict/0, dict/1, forget_dict/1,
+         load_dict/1, load_dict/2, dict/0, dict/1, forget_dict/1, english_stop_words/0,
          segmenter/1, segment/2, is_stop/2, is_name/2, dict_idf/2,
          names/1, with_names/2, without_names/1, fingerprint/1]).
 
@@ -41,7 +48,8 @@
 -type dict_ref() :: {sag_dict, binary()} | dict() | undefined.
 -type segmenter() :: #{dict := dict_ref(), stop := #{binary() => true},
                        names := undefined | #{auto := bitcask_sag_aho:automaton(), set := #{binary() => true}},
-                       mode => precise | search, latin => split | keep_connected, names_list => [binary()]}.
+                       mode => precise | search, latin => split | keep_connected, names_list => [binary()],
+                       stop_words => dict | english | none, fold => boolean()}.
 -export_type([segmenter/0, dict_ref/0]).
 
 max_word() -> ?MAX_WORD.
@@ -114,15 +122,32 @@ resolve(undefined) -> undefined;
 resolve({sag_dict, Key}) -> persistent_term:get(?PT(Key), undefined);
 resolve(#{freq := _} = D) -> D.
 
+%% 英文虚词短表（stop_words => english）：冠词、介词、连词、代词、be / do / have 的屈折、疑问词。只放没有检索意义的词。
+-spec english_stop_words() -> [binary()].
+english_stop_words() ->
+    [<<"a">>, <<"an">>, <<"and">>, <<"are">>, <<"as">>, <<"at">>, <<"be">>, <<"been">>, <<"being">>, <<"but">>, <<"by">>,
+     <<"did">>, <<"do">>, <<"does">>, <<"for">>, <<"from">>, <<"had">>, <<"has">>, <<"have">>, <<"he">>, <<"her">>, <<"his">>,
+     <<"how">>, <<"i">>, <<"in">>, <<"into">>, <<"is">>, <<"it">>, <<"its">>, <<"of">>, <<"on">>, <<"or">>, <<"she">>, <<"that">>,
+     <<"the">>, <<"their">>, <<"them">>, <<"they">>, <<"this">>, <<"to">>, <<"was">>, <<"were">>, <<"what">>, <<"when">>,
+     <<"where">>, <<"which">>, <<"who">>, <<"whom">>, <<"whose">>, <<"why">>, <<"will">>, <<"with">>, <<"would">>].
+
 %% ⇒ 分词器。Opts：dict（dict/1 的引用、load_dict/1 的结果或 undefined）、names（名字表，[binary()]）、
-%% stop（追加停用词，会转小写）。
+%% stop（追加停用词，会转小写）、mode、latin、stop_words、fold（见模块头）。
 -spec segmenter(map()) -> segmenter().
 segmenter(Opts) ->
+    Fold = maps:get(fold, Opts, false) =:= true,
     Names = [N || N0 <- maps:get(names, Opts, []), is_binary(N0) orelse is_list(N0),
-                  N <- [string:lowercase(string:trim(unicode:characters_to_binary(N0)))],
+                  N1 <- [string:lowercase(string:trim(unicode:characters_to_binary(N0)))],
+                  N <- [case Fold of true -> fold_text(N1); false -> N1 end],
                   cp_len(N) >= ?NAME_MIN, cp_len(N) =< ?NAME_MAX],
     Uniq = dedupe(Names),
+    StopWords = case maps:get(stop_words, Opts, dict) of
+                    W when W =:= dict; W =:= english; W =:= none -> W;
+                    Bad -> erlang:error({badarg, {stop_words, Bad}})
+                end,
     #{dict => maps:get(dict, Opts, undefined),
+      stop_words => StopWords,
+      fold => Fold,
       stop => maps:from_list([{string:lowercase(unicode:characters_to_binary(S)), true} || S <- maps:get(stop, Opts, [])]),
       mode => maps:get(mode, Opts, precise),
       latin => maps:get(latin, Opts, split),
@@ -150,9 +175,16 @@ without_names(Seg) ->
 
 rebuild(Seg, Names) ->
     segmenter(#{dict => maps:get(dict, Seg), names => Names, stop => maps:keys(maps:get(stop, Seg)),
-                mode => maps:get(mode, Seg, precise), latin => maps:get(latin, Seg, split)}).
+                mode => maps:get(mode, Seg, precise), latin => maps:get(latin, Seg, split),
+                stop_words => maps:get(stop_words, Seg, dict), fold => maps:get(fold, Seg, false)}).
 
-%% 切词器的指纹（十六进制 SHA-256）：mode、latin、追加停用词、词典的身份（词数 + 总频的对数；没有词典 = none）。
+%% 去重音：NFD 后去掉组合附加符（\p{Mn}），再 NFC。
+fold_text(S) ->
+    unicode:characters_to_nfc_binary(
+      re:replace(unicode:characters_to_nfd_binary(S), <<"\\p{Mn}">>, <<>>, [global, unicode, ucp, {return, binary}])).
+
+%% 切词器的指纹（十六进制 SHA-256）：mode、latin、追加停用词、词典的身份（词数 + 总频的对数；没有词典 = none）；
+%% stop_words / fold 取非缺省值时另记（缺省时指纹与加这两个开关之前逐位相同，已有目录照常打开）。
 %% 词典按内容认、不按路径，搬目录 / 换机器不算变。名字表不算：它由宿主随语料增删（存储后端的切词器记录用这个指纹）。
 -spec fingerprint(segmenter()) -> binary().
 fingerprint(Seg) ->
@@ -160,17 +192,28 @@ fingerprint(Seg) ->
                  undefined -> none;
                  #{freq := F, logt := L} -> {map_size(F), L}
              end,
-    Term = {sag_segmenter, 1, maps:get(mode, Seg, precise), maps:get(latin, Seg, split),
+    Base = {sag_segmenter, 1, maps:get(mode, Seg, precise), maps:get(latin, Seg, split),
             lists:sort(maps:keys(maps:get(stop, Seg))), DictId},
+    Extra = [{stop_words, W} || W <- [maps:get(stop_words, Seg, dict)], W =/= dict]
+        ++ [{fold, true} || maps:get(fold, Seg, false) =:= true],
+    Term = case Extra of
+               [] -> Base;
+               _ -> erlang:append_element(Base, Extra)
+           end,
     binary:encode_hex(crypto:hash(sha256, term_to_binary(Term)), lowercase).
 
-%% 停用词？（词典的 + 追加的）
+%% 停用词？（追加的 + stop_words 选的那张表：词典的 / 内置英文短表 / 无）
 -spec is_stop(segmenter(), binary()) -> boolean().
 is_stop(#{stop := S} = Seg, W) ->
     maps:is_key(W, S) orelse
-        case resolve(maps:get(dict, Seg)) of
-            #{stop := DS} -> maps:is_key(W, DS);
-            undefined -> false
+        case maps:get(stop_words, Seg, dict) of
+            dict ->
+                case resolve(maps:get(dict, Seg)) of
+                    #{stop := DS} -> maps:is_key(W, DS);
+                    undefined -> false
+                end;
+            english -> lists:member(W, english_stop_words());
+            none -> false
         end.
 
 %% 名字表里的整名？（小写比）
@@ -182,7 +225,10 @@ is_name(#{names := #{set := S}}, T) -> maps:is_key(T, S).
 -spec segment(segmenter(), unicode:chardata() | undefined) -> [binary()].
 segment(Seg, undefined) -> segment(Seg, <<>>);
 segment(Seg, Text) ->
-    S = unicode:characters_to_binary(Text),
+    S = case maps:get(fold, Seg, false) of
+            true -> fold_text(unicode:characters_to_binary(Text));
+            false -> unicode:characters_to_binary(Text)
+        end,
     D = resolve(maps:get(dict, Seg)),
     case maps:get(names, Seg) of
         undefined -> plain(Seg, D, S);

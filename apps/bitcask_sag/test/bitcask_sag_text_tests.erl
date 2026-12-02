@@ -234,3 +234,54 @@ query_helpers_test() ->
     Seg = bitcask_sag_segment:segmenter(#{}),
     ?assertEqual({word, <<"alpha">>}, bitcask_sag_query:term_tokens(Seg, <<"alpha">>)),
     ?assertEqual({phrase, [<<"alice">>, <<"paul">>]}, bitcask_sag_query:term_tokens(Seg, <<"alice paul">>)).
+
+%% ===================================================================
+%% 英文口径：stop_words / fold（贴近 FTS5 unicode61）
+%% ===================================================================
+
+english_stop_words_test() ->
+    E = bitcask_sag_segment:segmenter(#{stop_words => english}),
+    ?assert(bitcask_sag_segment:is_stop(E, <<"the">>)),
+    ?assertNot(bitcask_sag_segment:is_stop(E, <<"first">>)),
+    ?assertNot(bitcask_sag_segment:is_stop(E, <<"name">>)),
+    ?assertEqual([<<"first">>, <<"name">>, <<"band">>],
+                 bitcask_sag_query:terms(E, <<"What is the first name of the band?">>)),
+    N = bitcask_sag_segment:segmenter(#{stop_words => none, stop => [<<"band">>]}),
+    ?assertNot(bitcask_sag_segment:is_stop(N, <<"the">>)),
+    ?assert(bitcask_sag_segment:is_stop(N, <<"band">>)),                 %% 追加的照加
+    case maybe_bundled() of
+        undefined -> ok;
+        D ->
+            J = bitcask_sag_segment:segmenter(#{dict => D}),               %% 缺省 = 词典的表（含 first）
+            ?assert(bitcask_sag_segment:is_stop(J, <<"first">>)),
+            ?assertNot(bitcask_sag_segment:is_stop(bitcask_sag_segment:segmenter(#{dict => D, stop_words => english}), <<"first">>))
+    end,
+    ?assertError({badarg, {stop_words, nope}}, bitcask_sag_segment:segmenter(#{stop_words => nope})).
+
+fold_test() ->
+    F = bitcask_sag_segment:segmenter(#{fold => true}),
+    ?assertEqual([<<"cafe">>, <<"rene">>, <<"descartes">>], bitcask_sag_segment:segment(F, u("Café René Descartes"))),
+    %% 名字表也折：René Descartes 认成整名 rene descartes
+    FN = bitcask_sag_segment:segmenter(#{fold => true, names => [u("René Descartes")]}),
+    ?assertEqual([<<"rene descartes">>, <<"was">>], bitcask_sag_segment:segment(FN, u("René Descartes was"))),
+    ?assertEqual([<<"rene descartes">>], bitcask_sag_segment:segment(FN, <<"Rene Descartes">>)),
+    %% with_names / without_names 保留 fold 与 stop_words
+    W = bitcask_sag_segment:without_names(bitcask_sag_segment:segmenter(#{fold => true, stop_words => english})),
+    ?assertEqual([<<"cafe">>], bitcask_sag_segment:segment(W, u("café"))),
+    ?assert(bitcask_sag_segment:is_stop(W, <<"the">>)),
+    %% 缺省不折
+    ?assertEqual([u("café")], bitcask_sag_segment:segment(bitcask_sag_segment:segmenter(#{}), u("Café"))).
+
+fingerprint_compat_test() ->
+    %% 缺省（stop_words = dict、fold = false）的指纹与加这两个开关之前逐位相同 ⇒ 已有目录照常打开
+    Old = fun(Seg) ->
+                  binary:encode_hex(crypto:hash(sha256, term_to_binary(
+                      {sag_segmenter, 1, maps:get(mode, Seg), maps:get(latin, Seg), lists:sort(maps:keys(maps:get(stop, Seg))), none})), lowercase)
+          end,
+    S0 = bitcask_sag_segment:segmenter(#{stop => [<<"x">>], latin => keep_connected}),
+    ?assertEqual(Old(S0), bitcask_sag_segment:fingerprint(S0)),
+    FP = fun(O) -> bitcask_sag_segment:fingerprint(bitcask_sag_segment:segmenter(O)) end,
+    ?assertNotEqual(FP(#{}), FP(#{fold => true})),
+    ?assertNotEqual(FP(#{}), FP(#{stop_words => english})),
+    ?assertNotEqual(FP(#{fold => true}), FP(#{stop_words => english})),
+    ?assertEqual(FP(#{stop_words => english, fold => true}), FP(#{fold => true, stop_words => english})).

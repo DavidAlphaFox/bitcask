@@ -7,7 +7,7 @@
 %%   escript apps/bitcask_sag/scripts/scale_bench.escript [--sizes 10000,100000] [--questions 50] [--concurrency 1,8]
 %%
 %% 合成语料：词表 50,000 个假词、按 Zipf(1) 抽；每个单元一个两词大写名字作标题，正文 ~150 词并点名 2 个别的单元的名字（桥接名字），
-%% 后端用论文口径（name_mode phrase、正文 df、jieba 搜索模式 + 拉丁连写词）。问题 = 某个单元正文里的几个词 + 它点名的一个名字。
+%% 后端用论文口径（name_mode phrase、正文 df、BM25F、英文口径切词 + 拉丁连写词）。问题 = 某个单元正文里的几个词 + 它点名的一个名字。
 %% 打分器是零开销的确定性假打分器（按文字哈希给 logit），所以测的是**检索与编排**的耗时；判定次数与真打分器无关、可直接读。
 %% 报告：入库耗时；每个 search_concurrency 下每问 p50 / p90 毫秒、平均 / 最多判定次数（论文档应 ≤ 约 340）。
 %% 库建在 /tmp/sagbench<数字>，跑完删掉（--keep 保留）。
@@ -72,7 +72,7 @@ unit(I, N, Vocab, Words) ->
 
 bench(N, Vocab, O) ->
     Dir = "/tmp/sagbench" ++ integer_to_list(erlang:unique_integer([positive])),
-    Seg = bitcask_sag_segment:segmenter(#{dict => bitcask_sag_segment:dict(), mode => search, latin => keep_connected}),
+    Seg = bitcask_sag_segment:segmenter(#{stop_words => english, fold => true, latin => keep_connected}),
     try
         {ok, C} = bitcask_sag_bitcask:open(Dir, #{segmenter => Seg, name_mode => phrase, df_field => body, field_scoring => bm25f}),
         T0 = erlang:monotonic_time(millisecond),

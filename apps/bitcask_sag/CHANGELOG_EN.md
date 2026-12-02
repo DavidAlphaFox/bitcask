@@ -2,6 +2,30 @@
 
 中文版见 [`CHANGELOG.md`](CHANGELOG.md). Versions follow bitcask at the repository root.
 
+## [15.1.0] — 2026-12-02
+
+Released with `bitcask` 15.1.0 (TASK M34, M35): the BM25 initial retrieval now matches the paper. ⚠ Behaviour change: the bitcask
+backend's `field_scoring` defaults to `bm25f`, so the ranking of any-term searches changes.
+
+### Added
+
+- English segmenter profile (close to FTS5 unicode61): `stop_words => dict | english | none` (default `dict` unchanged; `english` = the
+  built-in short list of English function words, `bitcask_sag_segment:english_stop_words/0`, replacing the jieba stop list, whose English
+  part includes content words such as first / name / major) and `fold => true` (strip diacritics on both index and query side). The
+  fingerprint of the defaults is unchanged. On MuSiQue the BM25F initial retrieval goes from R@10 52.83 to **55.20** (paper BM25 54.50).
+- The evaluation scripts `musique_eval` / `scale_bench` use the English profile for the paper-style backend
+  (`stop_words => english, fold => true, latin => keep_connected`).
+
+### Changed
+
+- `title_phrases/2` (bitcask and memory backends) falls back to accent-folded comparison when the normalised title does not match, so name
+  repair rule 2 still recognises titles from the accent-free bridge terms of a `fold => true` segmenter.
+- bitcask backend: the `field_scoring` default changes from `per_field` to `bm25f`: any-term field search (initial retrieval, the
+  bag-of-words lane of `related`) uses `bitcask:search_fields_bm25f` by default, so boosting the title is no longer amplified; pass
+  `field_scoring => per_field` for the 15.0.0 ranking. The boolean `must` lane is unaffected. MuSiQue (BM25 initial retrieval) R@10: the
+  paper-style backend stays at 52.83 (the evaluation script already set `bm25f` explicitly); the compact-style backend goes 47.25 → 47.56
+  (AE@10 11.90 → 13.10, R@1 24.43 → 22.77), see `doc/sag-en.md` §9.
+
 ## [15.0.0] — 2026-12-02
 
 First release of this application, shipped with `bitcask` 15.0.0 (the planned 13.3.0 / 14.0.0 were never shipped; their changes are part of this release). Versions follow bitcask at the repository root.

@@ -657,9 +657,9 @@ field_scoring_test_() ->
               Units = [#{id => <<"a">>, title => <<"paris">>, body => <<"w1 w2 w3 w4 w5 w6">>},
                        #{id => <<"b">>, title => <<"other">>, body => <<"paris paris">>},
                        #{id => <<"c">>, title => <<"x">>, body => <<"y">>}],
-              Per = make(Track, #{}),
+              Per = make(Track, #{field_scoring => per_field}),
               [?C:put_units(Per, maps:get(id, U), [U], maps:get(id, U)) || U <- Units],
-              F = make(Track, #{field_scoring => bm25f}),
+              F = make(Track, #{}),                                %% 缺省 = bm25f
               [?C:put_units(F, maps:get(id, U), [U], maps:get(id, U)) || U <- Units],
               %% 标题 ×2：逐字段相加让「标题偶然一次」的 a 排前；BM25F 让「正文两次」的 b 排前
               ?assertEqual([<<"a">>, <<"b">>], ids(?C:search(Per, #{any => [<<"paris">>]}, #{}))),
@@ -672,4 +672,15 @@ field_scoring_test_() ->
               ?assertEqual([<<"b">>, <<"a">>], ids(?C:search(P, #{any => [<<"paris">>]}, #{}))),
               %% 不认得的取值
               ?assertError({badarg, {field_scoring, nope}}, bitcask_sag_bitcask:open(new_dir(), #{field_scoring => nope}))
+      end).
+
+%% 标题查找不分重音（fold 切词器的桥接词不带重音，标题表里带着）；fold 切词器的库上去重音的查询词照样命中。
+titles_accent_insensitive_test_() ->
+    t(fun(Track) ->
+              Seg = bitcask_sag_segment:segmenter(#{fold => true, stop_words => english}),
+              C = make(Track, #{segmenter => Seg, name_mode => phrase}),
+              ?C:put_units(C, <<"d">>, [#{id => <<"a">>, title => u("René Descartes"), body => u("René Descartes was born in La Haye")}], <<"1">>),
+              ?assertEqual([<<"rene descartes">>, u("René Descartes")], ?C:title_phrases(C, [<<"rene descartes">>, u("René Descartes"), <<"paris">>])),
+              ?assertEqual([<<"a">>], ids(?C:search(C, #{any => [<<"rene descartes">>]}, #{}))),
+              ?assertEqual([<<"a">>], ids(?C:search(C, #{must => u("rené")}, #{})))
       end).

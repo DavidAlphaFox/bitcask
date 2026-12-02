@@ -2,6 +2,24 @@
 
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。版本号与仓库根目录的 bitcask 同步。
 
+## [15.1.0] — 2026-12-02
+
+随 `bitcask` 15.1.0 发布（TASK M34、M35）：BM25 初召与论文对齐。⚠ 行为变化：bitcask 后端 `field_scoring` 缺省改 `bm25f`，只有 any 词的检索排序变了。
+
+### Added
+
+- 切词器英文口径（贴近 FTS5 unicode61）：`stop_words => dict | english | none`（缺省 `dict` 不变；`english` = 内置英文虚词短表
+  `bitcask_sag_segment:english_stop_words/0`，替换 jieba 停用词表——后者英文部分含 first / name / major 等实词，英文查询会丢词）与
+  `fold => true`（去重音，入库与查询两侧）。缺省值的指纹不变。MuSiQue 上 BM25F 初召 R@10 52.83 → **55.20**（论文 BM25 54.50）。
+- 评估脚本 `musique_eval` / `scale_bench` 的论文口径后端改用英文口径切词（`stop_words => english, fold => true, latin => keep_connected`）。
+
+### Changed
+
+- `title_phrases/2`（bitcask 后端与内存后端）按规范化标题比不上时再按去重音折叠比：`fold => true` 的切词器出的桥接词不带重音，名字修复第 2 条照样能认标题。
+- bitcask 后端 `field_scoring` 的缺省 `per_field` → `bm25f`：只有 any 词的字段检索（初召、`related` 的词袋那一路）默认走 `bitcask:search_fields_bm25f`，
+  给标题加权不再被放大；要 15.0.0 的排序就显式传 `field_scoring => per_field`。带 `must` 的布尔那一路不受影响。MuSiQue（BM25 初召）R@10：
+  论文口径后端 52.83（不变，评估脚本本来就显式用 `bm25f`；之后换英文口径切词到 55.20，见 Added）；紧凑口径后端 47.25 → 47.56（AE@10 11.90 → 13.10，R@1 24.43 → 22.77），见 `doc/sag-zh.md` §9。
+
 ## [15.0.0] — 2026-12-02
 
 本应用随 `bitcask` 15.0.0 首次发布（原定的 13.3.0 / 14.0.0 都没有发出去，内容并入本版）。版本号与仓库根目录的 bitcask 同步。

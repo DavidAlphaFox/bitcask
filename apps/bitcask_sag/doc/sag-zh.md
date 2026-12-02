@@ -144,7 +144,8 @@ error（扩展挂了的原因）, restarts, ms, version}`。
   ① 没有词面命中的多词名字，若有标题与它去重音后相同且有命中（`Rene Descartes` ⇒ `René Descartes`），idf 用标题的、桥接词改写成标题写法
   （原写法留在 `raw`），问题里的名字同样补进初召；② 多词桥接词在没访问过的单元里没有命中 ⇒ 退到它里面最长的、是某个单元标题、
   且有新命中的子短语（命中的 `why` 是这个子短语）。
-- 配套的论文口径后端：`bitcask_sag_bitcask:open(Dir, #{name_mode => phrase, df_field => body, field_scoring => bm25f, segmenter => 带 latin => keep_connected 的})`（§6.1）。
+- 配套的论文口径后端：`bitcask_sag_bitcask:open(Dir, #{name_mode => phrase, df_field => body, field_scoring => bm25f, segmenter => S})`（§6.1），
+  英文语料 `S = bitcask_sag_segment:segmenter(#{stop_words => english, fold => true, latin => keep_connected})`（§8 英文口径）。
   后端有 `phrase_names` 能力时，流水线的问题词不认多词名字（名字的词单独当问题词），桥接词的切词另外认出种子原文与问题里的大写名字。
 
 ## 5. 打分器
@@ -182,7 +183,7 @@ error（扩展挂了的原因）, restarts, ms, version}`。
 | `name_mode` | `token` | `phrase`（论文口径）⇒ 多词名字的各个词单独入索引，查询时多词名字按短语（位置索引上连续出现）匹配，df 按短语命中数；中文名字两侧仍整词 |
 | `phrase_df_cap` | 10000 | 短语 df 至多数到几篇（到上限按上限算） |
 | `df_field` | `default` | `body` ⇒ `term_stats` 的 df 只数正文（论文口径），N 仍是单元数 |
-| `field_scoring` | `per_field` | 只有 any 词的字段检索怎么合分：`per_field` = `bitcask:search_fields`（逐字段各算 BM25 再乘权重相加，标题加权会被放大）；`bm25f` = `bitcask:search_fields_bm25f`（libbitcask 15.0.0，先合成各字段词频、一次饱和，论文 / FTS5 口径）。`attach/1` 也收 |
+| `field_scoring` | `bm25f` | 只有 any 词的字段检索怎么合分：`bm25f` = `bitcask:search_fields_bm25f`（libbitcask 15.0.0，先合成各字段词频、一次饱和，论文 / FTS5 口径；15.0.0 之后的缺省）；`per_field` = `bitcask:search_fields`（逐字段各算 BM25 再乘权重相加，标题加权会被放大；15.0.0 的缺省）。`attach/1` 也收 |
 | `allow_segmenter_change` | `false` | 目录记着切词器指纹（mode / latin / 停用词 / 词典，不含名字表）与 `name_mode`，不符 ⇒ `{error, {segmenter_mismatch, 已存, 本次}}`；`true` ⇒ 覆盖记录（宿主自担重建） |
 
 - 库里存的是切词器切好、编码过的词（a-z、0-9、CJK 统一表意文字原样，其余 `_xxxx`），保证索引词 == 切词器的词 ==
@@ -253,6 +254,11 @@ error（扩展挂了的原因）, restarts, ms, version}`。
 - `mode`：`precise`（缺省）| `search`（jieba 搜索模式：长词之外再出词典里有的 2 字 / 3 字子词，与 bitcask 的 `jieba` 分析器同口径，已对拍）。
 - `latin`：`split`（缺省，`half-ounce` ⇒ half、ounce）| `keep_connected`（论文附录 D：用 `-` `.` 连起来的串在各段之外再出整串，
   `A.H.G.` ⇒ `a.h.g`，`C++` 整个是一个词）。
+- `stop_words`：`dict`（缺省，词典自带的停用词表——jieba 的英文部分有 618 个，含 first / name / major / found / one 这类实词，英文查询会丢词）|
+  `english`（内置英文虚词短表 `english_stop_words/0`，替换词典的）| `none`。追加的 `stop` 三种都照加。只影响查询词（以及无词典时中文单字并词）。
+- `fold`：`true` ⇒ 去重音（`café` ⇒ `cafe`），入库与查询两侧都做（同 FTS5 unicode61 的 remove_diacritics）；名字表也折。
+- **英文口径**：`segmenter(#{stop_words => english, fold => true})`（不带词典；论文附录 D 再加 `latin => keep_connected`）贴近 FTS5 unicode61。
+  MuSiQue 上 BM25F 初召 R@10 52.83（jieba 词典与停用词）⇒ 55.20，与论文的 BM25（FTS5）持平。`stop_words` / `fold` 取缺省时指纹不变。
 - `with_names/2`、`without_names/1`（去掉多词名字）、`fingerprint/1`（不含名字表的指纹，存储后端拿它核对目录）。
 
 它只用于**查询词与桥接词**（以及 bitcask 后端入库前的预切词）。只读接入宿主库时，宿主库自己的分析器可以与它不同。
@@ -277,16 +283,20 @@ error（扩展挂了的原因）, restarts, ms, version}`。
 **脚本**（`scripts/`，不进产物；先 `rebar3 compile`，在仓库根跑）：
 - `musique_eval.escript`：论文的 MuSiQue 设置（HippoRAG 的 1000 题开发子集 + 11,656 段，每段一个单元；`--fetch` 下载到
   `~/.cache/bitcask-sag-eval`）。方法 `bm25`（只用初召）/ `sag2`；打分器 `none` / `gold`（合成：支持段落 0.95、其余 0.02，只核机制）/
-  `mod:M`（`M:judge()` 给真打分器）。2026-12-02 在 .13 的读数（论文口径后端，`field_scoring => bm25f`）：
+  `mod:M`（`M:judge()` 给真打分器）。2026-12-02 在 .13 的读数（论文口径后端：`field_scoring => bm25f`、英文口径切词）：
 
   | 方法 | R@1 | R@2 | R@5 | R@10 | AE@10 | 判定 / 问 |
   |---|---|---|---|---|---|---|
-  | bm25 | 26.73 | 35.29 | 45.42 | 52.83 | 16.70 | — |
-  | sag2 + gold 打分器 | 40.11 | 77.38 | 90.61 | 90.61 | 78.60 | 268 |
+  | bm25 | 28.25 | 37.91 | 47.72 | 55.20 | 19.10 | — |
+  | sag2 + gold 打分器 | 40.26 | 77.81 | 91.12 | 91.12 | 79.00 | 272 |
   | 论文 BM25 / SAG2（Jev） | 28.71 / 34.30 | 37.50 / 62.18 | 47.66 / 80.68 | 54.50 / 86.62 | — / 69.50 | — / ~331 |
 
-  gold 打分器是上限式的合成判据，与 Jev 的数字不可比；它说明的是「判对了时流水线能把整条证据链够进前 5」。BM25 用逐字段合分
-  （`per_field`）时 R@10 49.53，改 BM25F 后 52.83；比论文（54.50）还低约 1.7 点，在本应用的切词 / 查询词（同样的 BM25F 用 FTS5 那组分词是 54.82）。
+  gold 打分器是上限式的合成判据，与 Jev 的数字不可比；它说明的是「判对了时流水线能把整条证据链够进前 5」。BM25 初召与论文
+  持平（各 k 差在 ±0.7 内）。一路过来的读数（R@10）：逐字段合分（`per_field`）49.53 → BM25F 52.83 → 英文口径切词 55.20；最后一步的大头是
+  jieba 停用词表丢了英文实词（换英文短表 +2.0），去重音 +0.3。
+  紧凑口径后端（token 名字口径、缺省 df，名字表 = 语料里的大写名字）：BM25 `per_field` → `bm25f` 时 R@1 / R@10 / AE@10 = 24.43 / 47.25 / 11.90 →
+  22.77 / 47.56 / 13.10（BM25F 在这里帮得很少——整名并成一个词的切法本身是短板）；sag2 + gold 打分器 R@5 83.20、AE@10 64.40，每问 p50 约 2.6 s
+  （名字表大，切词慢）。论文口径就该配论文口径的后端。
 - `scale_bench.escript`：合成语料上论文档的耗时与判定次数（零开销假打分器）。2026-12-02 在 .13：1 万单元每问 p50 148 → 127 ms
   （`search_concurrency` 1 → 8）、10 万单元 282 → 175 ms；判定 / 问平均 272 / 338，最多 340（论文约 331）。
 

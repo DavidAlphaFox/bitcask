@@ -81,8 +81,8 @@ open(Dir) -> open(Dir, #{}).
 %%   name_mode     token（缺省，名字表里的名字切词时并成一个词）| phrase（论文口径：名字的各个词单独入索引，多词名字按短语——
 %%                 位置索引上连续出现——匹配、df 按短语命中数，上限 phrase_df_cap 缺省 10000）。两种口径的目录不能互开；
 %%   df_field      default（缺省，任一字段）| body（term_stats 的 df 只数正文，论文口径；N 仍是单元数）；
-%%   field_scoring per_field（缺省，search_fields：逐字段各算 BM25 再乘权重相加）| bm25f（search_fields_bm25f，libbitcask 15.0.0：
-%%                 先按文档合成各字段词频、一次饱和，标题加权不被放大；论文 / FTS5 口径）。attach/1 也收；
+%%   field_scoring bm25f（缺省，search_fields_bm25f，libbitcask 15.0.0：先按文档合成各字段词频、一次饱和，标题加权不被放大；
+%%                 论文 / FTS5 口径）| per_field（search_fields：逐字段各算 BM25 再乘权重相加，M33 之前的行为）。attach/1 也收；
 %%   allow_segmenter_change  缺省 false：目录里记的切词器（mode / latin / 停用词 / 词典，不含名字表）或 name_mode 与本次不同 ⇒
 %%                 {error, {segmenter_mismatch, 已存, 本次}}；true ⇒ 覆盖记录（入库的词与查询的词可能对不上，宿主自担）。
 %% 布局版本不认得 ⇒ {error, {schema_mismatch, Have}}；erl-1 目录打开时一次性升到 erl-2（补建标题表）。
@@ -354,10 +354,10 @@ weight_suffix(W) when W == 1.0 -> [];
 weight_suffix(W) when W == trunc(W) -> [$^, integer_to_binary(trunc(W))];
 weight_suffix(W) -> [$^, float_to_binary(float(W), [short])].
 
-%% 选项 field_scoring：per_field（缺省，bitcask:search_fields——逐字段各算 BM25 再乘权重相加）|
-%% bm25f（bitcask:search_fields_bm25f，libbitcask 15.0.0：先按文档合成各字段词频、一次饱和，短字段加权不被放大；论文口径）。
+%% 选项 field_scoring：bm25f（缺省，bitcask:search_fields_bm25f，libbitcask 15.0.0：先按文档合成各字段词频、一次饱和，
+%% 短字段加权不被放大；论文 / FTS5 口径）| per_field（bitcask:search_fields——逐字段各算 BM25 再乘权重相加，M33 之前的行为）。
 field_scoring(Opts) ->
-    case maps:get(field_scoring, Opts, per_field) of
+    case maps:get(field_scoring, Opts, bm25f) of
         F when F =:= per_field; F =:= bm25f -> F;
         Bad -> erlang:error({badarg, {field_scoring, Bad}})
     end.
@@ -556,8 +556,10 @@ first_alias(St, T, Map) ->
         [] -> undefined
     end.
 
+%% 规范化后有同名标题；没有就按去重音折叠比（切词器 fold => true 时桥接词已去重音，标题表里还带着）。
 own_title_phrases(#{kv := Kv}, Phrases) ->
-    [P || P <- Phrases, read_count(Kv, ttkey(bitcask_sag_query:title_norm(P))) > 0].
+    [P || P <- Phrases, read_count(Kv, ttkey(bitcask_sag_query:title_norm(P))) > 0
+                            orelse is_map(read_term(Kv, takey(bitcask_sag_query:fold(P))))].
 
 read_version(Kv) ->
     case bitcask:get(Kv, ?VERSION_KEY) of

@@ -6,6 +6,16 @@ Legend: ✅ committed (will do) · ⚠️ candidate (gated by measurement).
 
 ---
 
+## 15.1.0 shipped
+
+### bitcask_sag: BM25 initial retrieval matches the paper ✅
+
+The bitcask backend's field search defaults to BM25F (`field_scoring => bm25f`; pass `per_field` for the old ranking); the segmenter gains
+an English profile (`stop_words => english` replaces the jieba stop list, whose English part includes content words such as first / name /
+major; `fold => true` strips diacritics), close to the SQLite FTS5 unicode61 setup of the paper's BM25 baseline. On MuSiQue the BM25
+initial retrieval reaches R@1 / R@2 / R@5 / R@10 = 28.25 / 37.91 / 47.72 / 55.20 (paper 28.71 / 37.50 / 47.66 / 54.50), up from
+49.53 → 52.83 → 55.20 along the way. libbitcask stays at 15.0.0; the core and `bitcask_cypher` are unchanged. Details in TASK.md M34, M35.
+
 ## 15.0.0 shipped
 
 (The planned 13.3.0 and 14.0.0 were never shipped; their changes are part of this release.)

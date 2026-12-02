@@ -4,6 +4,10 @@ English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。格式大致遵循 [Keep
 
 Cypher 查询层原在 bitcask 主应用里（13.1.0 起），现拆为独立应用 `bitcask_cypher`；拆分前的条目照录如下。
 
+## [15.1.0] — 2026-12-02
+
+本应用没有变化，版本号跟随 `bitcask` 15.1.0（只动了 `bitcask_sag`）。明细见根目录 `CHANGELOG.md`。
+
 ## [15.0.0] — 2026-12-02
 
 本应用没有变化，版本号跟随 `bitcask` 15.0.0（libbitcask 升到 15.0.0；核心新增 BM25F 多字段检索；新应用 `bitcask_sag`）。

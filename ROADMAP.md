@@ -6,6 +6,15 @@ English: [`ROADMAP_EN.md`](ROADMAP_EN.md)。详细子任务拆分与历史见 [`
 
 ---
 
+## 15.1.0 落地
+
+### bitcask_sag：BM25 初召与论文对齐 ✅
+
+bitcask 后端字段检索缺省改 BM25F（`field_scoring => bm25f`，要旧排序传 `per_field`）；切词器加英文口径（`stop_words => english` 换掉 jieba 停用词表——
+它的英文部分含 first / name / major 等实词；`fold => true` 去重音），贴近论文 BM25 基线用的 SQLite FTS5 unicode61。MuSiQue 上 BM25 初召
+R@1 / R@2 / R@5 / R@10 = 28.25 / 37.91 / 47.72 / 55.20（论文 28.71 / 37.50 / 47.66 / 54.50），一路过来 49.53 → 52.83 → 55.20。libbitcask 仍是 15.0.0，
+核心与 `bitcask_cypher` 不变。明细见 TASK.md M34、M35。
+
 ## 15.0.0 落地
 
 （原定的 13.3.0 与 14.0.0 都没有发出去，内容并入本版。）

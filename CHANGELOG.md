@@ -3,6 +3,22 @@
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。
 格式大致遵循 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [15.1.0] — 2026-12-02
+
+只动 `bitcask_sag`（TASK M34、M35）：BM25 初召与论文对齐——字段检索缺省改 BM25F、切词器加英文口径。libbitcask 仍是 15.0.0（`810b9c2`），
+`bitcask` 核心与 `bitcask_cypher` 没有变化；三个应用的 `vsn` 都是 15.1.0。盘上格式不变；`bitcask_sag` 已有目录照常打开（切词器缺省值的指纹不变）。
+⚠ 行为变化：`bitcask_sag` 的 bitcask 后端只有 any 词的检索排序变了（`field_scoring` 缺省改 `bm25f`），要 15.0.0 的排序请显式传 `field_scoring => per_field`。
+
+### Added
+
+- `bitcask_sag` 切词器英文口径（`stop_words => english`、`fold => true`，贴近 FTS5 unicode61）：MuSiQue 上 BM25 初召 R@10 52.83 → 55.20，与论文持平。
+  明细见 `apps/bitcask_sag/CHANGELOG.md`。
+
+### Changed
+
+- `bitcask_sag` 的 bitcask 后端 `field_scoring` 缺省 `per_field` → `bm25f`（只有 any 词的字段检索默认走 BM25F；要旧排序传 `field_scoring => per_field`）。
+  明细见 `apps/bitcask_sag/CHANGELOG.md`。
+
 ## [15.0.0] — 2026-12-02
 
 升级 libbitcask **13.1.2 → 15.0.0**（跨上游 13.2.0 / 14.0.0 / 15.0.0 三版：S80、S81、S82、S75-3、S83；TASK M31、M32、M33）。submodule 从

@@ -3,6 +3,24 @@
 中文版见 [`CHANGELOG.md`](CHANGELOG.md)。
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [15.1.0] — 2026-12-02
+
+Only `bitcask_sag` changes (TASK M34, M35): its BM25 initial retrieval now matches the paper — field search defaults to BM25F and the
+segmenter gains an English profile. libbitcask stays at 15.0.0 (`810b9c2`); the `bitcask` core and `bitcask_cypher` are unchanged; all
+three applications have `vsn` 15.1.0. The on-disk format is unchanged; existing `bitcask_sag` directories open as is (the fingerprint of
+the default segmenter is unchanged). ⚠ Behaviour change: in `bitcask_sag`'s bitcask backend the ranking of any-term searches changes
+(`field_scoring` now defaults to `bm25f`); pass `field_scoring => per_field` for the 15.0.0 ranking.
+
+### Added
+
+- `bitcask_sag` English segmenter profile (`stop_words => english`, `fold => true`, close to FTS5 unicode61): on MuSiQue the BM25 initial
+  retrieval goes from R@10 52.83 to 55.20, level with the paper. Details in `apps/bitcask_sag/CHANGELOG_EN.md`.
+
+### Changed
+
+- `bitcask_sag`'s bitcask backend: the `field_scoring` default changes from `per_field` to `bm25f` (any-term field search uses BM25F by
+  default; pass `field_scoring => per_field` for the old ranking). Details in `apps/bitcask_sag/CHANGELOG_EN.md`.
+
 ## [15.0.0] — 2026-12-02
 
 Upgrades libbitcask **13.1.2 → 15.0.0** (across upstream 13.2.0 / 14.0.0 / 15.0.0: S80, S81, S82, S75-3, S83; TASK M31, M32, M33). The

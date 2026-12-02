@@ -277,7 +277,9 @@ first_alias(St, T, Titles) ->
         [] -> undefined
     end.
 
-%% 哪些短语是某个单元的标题（规范化后比）。
+%% 哪些短语是某个单元的标题（规范化后比；没有就按去重音折叠比，同 bitcask 后端）。
 title_phrases(Pid, Phrases) ->
-    Ts = maps:from_list([{T, true} || T <- titles(state(Pid))]),
-    [P || P <- Phrases, maps:is_key(bitcask_sag_query:title_norm(P), Ts)].
+    Titles = titles(state(Pid)),
+    Ts = maps:from_list([{T, true} || T <- Titles]),
+    Fs = maps:from_list([{bitcask_sag_query:fold(T), true} || T <- Titles]),
+    [P || P <- Phrases, maps:is_key(bitcask_sag_query:title_norm(P), Ts) orelse maps:is_key(bitcask_sag_query:fold(P), Fs)].
