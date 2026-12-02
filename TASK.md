@@ -693,6 +693,72 @@ submodule 升至 v3.0.0（三套版本号统一，`SOVERSION` 1 → 3）；本�
 
 ---
 
+## M33 — libbitcask 升级 14.0.0 → 15.0.0：BM25F 多字段检索（15.0.0）
+
+> submodule `f1ccb92` → `810b9c2`（tag `15.0.0`，上游 S83，本库在 SAG2 MuSiQue 评估时报的反馈）。上游 MAJOR：C++ ABI 破坏（SOVERSION 15；
+> 本库从源码编、静态带入，不受影响），C API 只追加，盘上格式不变。
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| **M33-1** | submodule checkout `810b9c2`（`15.0.0`）；上游嵌套子模块无变化（icu 照旧不初始化）；`apps/bitcask/CMakeLists.txt` 子模块注释同步。 | ✅ |
+| **M33-2** | NIF `cask_search_fields_bm25f(Ref, Query, Fields, K, Filter)`（`nif_cask.cpp`，dirty CPU）：Fields 解析成 `search::FieldWeight`（形态错 ⇒ badarg，取值错由上游回 `kInvalidOption`）；门面 `bitcask:search_fields_bm25f/3,4,5`。 | ✅ |
+| **M33-3** | `bitcask_sag` 的 bitcask 后端选项 `field_scoring => per_field（缺省）| bm25f`：自建目录两条字段检索（token / phrase 口径）与 `attach` 都接；打开前校验取值。评估脚本 `musique_eval` / `scale_bench` 的论文口径后端用 `bm25f`。 | ✅ |
+| **M33-4** | 测试：`apps/bitcask/test/bitcask_bm25f_tests.erl`（4：两字段手算与 `search_fields` 反序对照、每字段 B、单字段 = `search_text`、`^boost` 倍数与 K 前缀、错误）；`bitcask_sag_bitcask_tests:field_scoring_test_`（per_field / bm25f 反序、must 那一路不受影响、短语口径、错误取值）。 | ✅ |
+| **M33-5** | 验证：全量 eunit 770/770、`rebar3 as prod compile`、xref、dialyzer 干净。MuSiQue（`musique_eval.escript`）：bm25 R@10 49.53 → **52.83**、AE@10 13.70 → 16.70；sag2 + gold 打分器 R@5 91.35 → 90.61（判定主导，基本不变）。 | ✅ |
+| **M33-6** | 文档：`doc/api-{zh,en}.md`（`search_fields_bm25f`、`search_fields` 补注）、CHANGELOG（中英）`[Unreleased]`、`bitcask_sag` 的 `doc/sag-{zh,en}.md` / CHANGELOG。版本号、README、ROADMAP 留发版时改。 | ✅ |
+| **M33-7** | 发版记录（2026-12-02 用户定版本 **15.0.0**，原定的 13.3.0 与 14.0.0 都没发出去、内容并入本版）：`vsn` 14.0.0 → 15.0.0（`bitcask`、`bitcask_cypher`、`bitcask_sag` 同版）；CHANGELOG（中英）把 `[14.0.0]` 与 `[Unreleased]` 合成 `[15.0.0] — 2026-12-02`；README（中：依赖示例 tag；英：路线图索引、版本列表）；ROADMAP（中英）「15.0.0 落地」；`doc/api-{zh,en}.md` 的版本标注；`bitcask_sag` 的 CHANGELOG / TASK；`apps/bitcask/CMakeLists.txt` 的版本注释。 | ✅ |
+
+---
+
+## M32 — libbitcask 升级 13.2.0 → 14.0.0（并入 15.0.0）
+
+> submodule `5d69cf2` → `f1ccb92`（tag `14.0.0`，上游 S82 + S75-3）。上游 MAJOR：C++ ABI 破坏（SOVERSION 14；本库从源码编、静态带入，
+> 不受影响），C API 只追加，盘上格式不变。
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| **M32-1** | submodule checkout `f1ccb92`（`14.0.0`）；上游嵌套子模块无变化；`apps/bitcask/CMakeLists.txt` 子模块注释同步。 | ✅ |
+| **M32-2** | 上游 S82（本库 C2 时报的反馈）：布尔 / 短语 / 近邻 / 模糊 / 通配检索改用全局 N / avgdl / df 打分，封口前各分片 building 段的分可比了。本库不用改代码；`bitcask.erl` 的 `search_bool` 注释、CHANGELOG（中英）里 C2 那条的 ⚠️、`bitcask_sag` 的 TASK 与 `doc/sag-{zh,en}.md` 改为「14.0.0 已修」。 | ✅ |
+| **M32-3** | 上游 S75-3 `CaskRangeIter::next_batch_view` 接进 NIF：`cask_range_next_batch` 改为一次取整批，借迭代器存储的 span 直接拷进 Erlang binary，不再每行先拷一份 owned Entry（两次堆分配）；语义不变（同一快照、`lo` / `hi` / `prefetch` / `want_meta` / `filter`、输出序）。 | ✅ |
+| **M32-4** | 测试：`bitcask_sag_bitcask_tests` 的 `core_bool_and_checkpoint` 改回封口前断言 `(+beta alpha)` 排序并与 `search_text` 同分；新增 `per_segment_searches_score_globally`（八篇相同正文，五种逐段检索封口前同分）。range 批量走既有 `bitcask_range_batch_tests` / `bitcask_range_txn_tests` 等。 | ✅ |
+| **M32-5** | 验证：全量 eunit 723/723、`rebar3 as prod compile`、xref、dialyzer 干净。 | ✅ |
+| **M32-6** | 发版记录（2026-12-02 用户定版本 **14.0.0**，原定的 13.3.0 没发出去、并入本版；14.0.0 最终也没发出去，内容并入 **15.0.0**，见 M33-7）：`vsn` 13.3.0 → 14.0.0（`bitcask`、`bitcask_cypher`、`bitcask_sag` 同版）；CHANGELOG（中英）把 `[13.3.0]` 与 `[Unreleased]` 合成 `[14.0.0] — 2026-12-02`；README（中：依赖示例 tag；英：路线图索引、版本列表）；ROADMAP（中英）「14.0.0 落地」；`doc/api-{zh,en}.md` 的版本标注；`bitcask_sag` 的 CHANGELOG / TASK。 | ✅ |
+
+---
+
+## C2 — 新应用 bitcask_sag：SAG 检索族（15.0.0）
+
+用户定（2026-12-02）：把 Keelson 的 SAG2 能力加进本仓库，应用名 `bitcask_sag`；**只加能力、不加 agent**，以后用 Erlang 开发 Agent 时直接用。
+明细在 [`apps/bitcask_sag/TASK.md`](apps/bitcask_sag/TASK.md)（S1）；这里只记核心这边的改动。
+
+| 编号 | 任务 | 状态 |
+|---|---|---|
+| **C2-1** | 核心补 `bitcask:search_bool/2,3,4`：NIF `cask_search_bool/3,4`（`Cask::bool_search`，dirty CPU，末位可带 meta filter，形态同 `search_phrase`）。SAG 的桥接词那一路要 `(+must any…)`。 | ✅ |
+| **C2-2** | 核心补 `bitcask:checkpoint/1`：NIF `cask_checkpoint/1`（`Cask::checkpoint`，dirty IO）。SAG 的 bitcask 后端写入时删了东西就封口 building 段，让 `term_stats` 立刻归正。 | ✅ |
+| **C2-3** | 新应用 `apps/bitcask_sag`（库应用，依赖 kernel / stdlib / crypto / bitcask）：算法核、存储协议、bitcask 后端、内存参考后端、切词器；57 个测试。 | ✅ |
+| **C2-4** | 验证：全量 eunit **722/722**，`rebar3 as prod compile`、xref、dialyzer 干净；中文端到端冒烟（bitcask 自带词典、假打分器、一条图通道）通过。 | ✅ |
+| **C2-5** | 文档：应用自己的 README / `doc/sag-{zh,en}.md` / TASK / CHANGELOG；根 README（中英）、CHANGELOG（中英）、`doc/api-{zh,en}.md`（`search_bool`、`checkpoint`）、`doc/capabilities-zh.md`。随 15.0.0 发（M33-7）。 | ✅ |
+
+---
+
+## M31 — libbitcask 升级 13.1.2 → 13.2.0 + 分词 / 词统计接口（并入 15.0.0）
+
+> submodule `90fdc5f` → `5d69cf2`（tag `13.2.0`，上游 S80 + S81）。上游 MINOR：既有 C / C++ ABI（`SOVERSION` 13）与盘上格式不变，
+> 只追加 `Cask::analyze_text` / `Cask::term_stats`（C API `bitcask_analyze` / `bitcask_term_stats`）。
+
+| 步骤 | 内容 | 状态 |
+|------|------|------|
+| **M31-1** | submodule checkout `5d69cf2`（`13.2.0`）；上游嵌套子模块无变化；`apps/bitcask/CMakeLists.txt` 子模块注释同步。 | ✅ |
+| **M31-2** | NIF：新文件 `cpp/nif/nif_cask_text.cpp`——`cask_analyze/3`（`Side = index \| query`，dirty CPU）、`cask_term_stats/3`（`Field = undefined \| binary()`，先过读屏障 ⇒ dirty IO）；atoms 加 `index` / `query` / `normalized` / `tokens` / `original` / `synonym` / `doc_count` / `sum_doc_len` / `df`（C++ 字段名 `side_index` / `side_query` 避开 `index()`）。非检索库在 NIF 里先判 `has_search()` 回 `{error, no_index}`。 | ✅ |
+| **M31-3** | 门面：`bitcask:analyze/2,3` → `{ok, #{normalized, tokens => [{Term, Pos, Start, End, original \| synonym}]}}`；`bitcask:term_stats/2,3` → `{ok, #{doc_count, sum_doc_len, df}}`（df 与 Terms 同序）。`Side` 守卫在门面（其它值 `function_clause`），Terms 必须是 binary 的 proper list（否则 `badarg`）。 | ✅ |
+| **M31-4** | 上游 S81（统计重定基准时查询缓存整体失效）对本库只是行为修正：命中缓存的检索分与此刻的统计对得上；不用改代码。 | ✅ |
+| **M31-5** | 测试 `apps/bitcask/test/bitcask_analyze_tests.erl`（7 个）：索引侧切词 / 偏移 / normalized / 空串、查询侧同义词展开（`{synonym_file, _}`）与 search_text 词集一致、jieba 切片与偏移、默认字段 / 命名字段 / 没有的字段的统计、用 term_stats 的数按 BM25 公式复算 search_text 的分（相对误差 ≤ 1e-4）、错误形态（KV 模式、坏参数、关闭后）。 | ✅ |
+| **M31-6** | 验证：`rebar3 compile`、eunit **665/665**、`rebar3 as prod compile`、xref、dialyzer 干净。上游 `check` 本库不跑（`BUILD_TESTING=OFF`）。 | ✅ |
+| **M31-7** | 文档：`doc/api-{zh,en}.md` 新增 `analyze` / `term_stats` 两节、`doc/capabilities-zh.md`、CHANGELOG（中英）。 | ✅ |
+| **M31-8** | 发版记录：原定 `vsn` 13.2.0 → 13.3.0（已改过 CHANGELOG / README / ROADMAP），没提交；2026-12-02 用户定与后续改动一起发 **14.0.0**，13.3.0 并入；14.0.0 最终也没发出去，内容并入 **15.0.0**（见 M32-6、M33-7）。 | ✅ |
+
+---
+
 ## G17 — 图层布局 2：块目录外置成 KV 上的 B+ 树（13.2.0）
 
 > 来源：keelson 一侧的布局 2（keelson `designs/graph-layout-2.md`、D-51）在本库同步实现。设计稿 [`doc/graph-layout-2-zh.md`](doc/graph-layout-2-zh.md)（英文版

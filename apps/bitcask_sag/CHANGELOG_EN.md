@@ -1,0 +1,51 @@
+# bitcask_sag changelog (English)
+
+中文版见 [`CHANGELOG.md`](CHANGELOG.md). Versions follow bitcask at the repository root.
+
+## [15.0.0] — 2026-12-02
+
+First release of this application, shipped with `bitcask` 15.0.0 (the planned 13.3.0 / 14.0.0 were never shipped; their changes are part of this release). Versions follow bitcask at the repository root.
+
+### Added
+- New application `bitcask_sag` (TASK S1): the Erlang version of the SAG retrieval family, ported from Keelson's `clj-sag` /
+  `clj-sag-bitcask`. Capabilities only — no agent, no model.
+  - Pipeline `bitcask_sag:run/3` (judge-driven multi-hop retrieval: BM25 recall → judge → seeds → bridge-term and graph-lane expansion →
+    second judging round with shared context → merge; budget, degradation, version checks) and the fast tier `bitcask_sag:related/3`.
+  - Judge interface and combinators `bitcask_sag_judge` (cache, batching with split-in-half retries, first available, log-odds conversion).
+  - Graph lanes `bitcask_sag_lanes` (one-hop edges, co-occurrence, shared tags), fusion `bitcask_sag_fuse`, bridge terms
+    `bitcask_sag_terms`, query terms `bitcask_sag_query`.
+  - jieba-dictionary segmenter `bitcask_sag_segment` (whole-name recognition; bitcask's bundled dictionary by default) and Aho–Corasick
+    `bitcask_sag_aho`.
+  - Storage protocol `bitcask_sag_corpus` (a behaviour), the bitcask backend `bitcask_sag_bitcask` (`open/2` with its own directory and
+    real df; `attach/1` read-only over the host's existing store) and the in-memory reference backend `bitcask_sag_memory`.
+- bitcask backend option `field_scoring => per_field | bm25f` (libbitcask 15.0.0, TASK M33): `bm25f` runs any-term field search through
+  `bitcask:search_fields_bm25f` (BM25F: field term frequencies combined first, one saturation); the default `per_field` is unchanged;
+  `attach/1` takes it too. The evaluation scripts' paper-style backend now uses `bm25f`: MuSiQue BM25 R@10 49.53 → 52.83.
+- **Paper-aligned multi-round retrieval** (TASK S2-1–S2-4, design `doc/sag2-paper-design-zh.md`): `bitcask_sag:paper_defaults/0` (the
+  paper's Table 10: H = 2 expansion rounds, each round rejudging "protected + accumulated seeds + new candidates" with shared context, round H
+  being the final round — at most 20 new passages topped up from the previous ranking, with tentative scores), `tool_defaults/0`,
+  `compact_defaults/0` (= `defaults/0`, unchanged behaviour), `paper_criterion/1` (the paper's criterion / Chinese); new options `hops` /
+  `rescore` / `context_mode` / `final` / `final_new_cap` / `final_context` / `tie_break` / `max_judgments`; optional judge request keys `round`
+  / `context_ids` / `prior_scores` / `criteria` / `context_note`; `bitcask_sag_judge:with_concurrency/2`. The multi-round semantics are checked
+  round by round against the SAG-Wiki oracle fixture (the paper authors' reference implementation).
+- **Paper-style terms and names** (TASK S2-5–S2-8):
+  - Segmenter `mode => search` (jieba search mode, token for token the same as bitcask's `jieba` analyzer), `latin => keep_connected`
+    (`half-ounce`, `A.H.G.`, `C++`); `with_names/2`, `without_names/1`, `fingerprint/1`.
+  - bitcask backend `name_mode => phrase` (multi-word names match as phrases, df is the phrase hit count, `phrase_df_cap`), `df_field => body`,
+    a title table with `name_aliases/2` / `title_phrases/2` (capabilities `titles` / `phrase_names`), `allow_segmenter_change`; `attach/1`
+    takes `title_aliases` / `title_phrase`. The memory backend supports `name_mode` / `df_field` / titles too. The storage protocol gains the
+    optional callbacks `name_aliases/2` and `title_phrases/2`.
+  - Pipeline `name_repair` (accent aliases, longest title sub-phrase; on in the paper preset) and `search_concurrency` (concurrent per-term
+    searches, 8 in the paper preset).
+- **Chunking and evaluation** (TASK S2-9): `bitcask_sag_chunk` (about 1,000 characters, at most 1,200, consecutive units overlapping by a full
+  sentence; `units/4` returns units directly), `bitcask_sag_terms:sentence_spans/1`; evaluation (not shipped): `test/bitcask_sag_eval.erl`
+  (the paper's R@k / AE@k + MRR, judgments; runner, markdown report, `.eterm` archive, deterministic sampling) and the scripts
+  `scripts/musique_eval.escript` (the paper's MuSiQue setting) and `scripts/scale_bench.escript` (scale and cost).
+
+### Changed
+- bitcask backend layout `erl-1` → `erl-2`: the directory records the segmenter fingerprint (excluding the name list) and `name_mode`; a
+  mismatch gives `{error, {segmenter_mismatch, Stored, Given}}`; an `erl-1` directory gets its title table built once on open. The
+  capabilities now include `titles`.
+- Multi-round engine: a round that found bridge terms but no new candidates is now recorded in the trace (empty candidates, nothing judged),
+  as in the reference implementation.
+

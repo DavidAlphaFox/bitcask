@@ -359,6 +359,13 @@ True while a fold snapshot is active.
 ### `is_empty_estimate(Handle) -> boolean()`
 O(1) estimate; once any key has been written it stays `false`.
 
+### `checkpoint(Handle) -> ok | {error, Reason}` (15.0.0)
+Manual checkpoint: waits until every write made before the call has been applied to the indexes, then persists the keydir snapshot
+and the search checkpoint, so crash recovery only replays what came after the call (otherwise they are saved only on a clean close or
+at the end of a merge). The search store's building segment is sealed as well, so `term_stats` N / df overestimates caused by deletes /
+overwrites in the building segment are corrected at this point. A KV-only store just saves the keydir snapshot. Can take seconds on a
+large store (each of the two waits is capped at 30 s, then `{error, _}`); read-only / merge_only handles → `{error, read_only}`.
+
 ---
 
 ## BM25 search (index mode)
@@ -371,10 +378,26 @@ return (default `10`; `K =< 0` falls back to `10`).
 |----------|--------------|
 | `search_text(H, Query[, K[, Filter]])` | bag-of-words |
 | `search_phrase(H, Query[, K[, Filter]])` | exact adjacent phrase |
-| `search_fields(H, Query[, K[, Filter]])` | `field:term^boost` syntax; unscoped terms = default field |
+| `search_fields(H, Query[, K[, Filter]])` | `field:term^boost` syntax; unscoped terms = default field. Scores each field with its own BM25 and adds them times the boost — boosting a short field such as a title over-weights it; for per-field weights use `search_fields_bm25f` below |
 | `search_near(H, Query, Slop[, K[, Filter]])` | terms in order within gap `=< Slop`; `Slop=0` = phrase |
 | `search_fuzzy(H, Query, MaxEdit[, K[, Filter]])` | Levenshtein distance `=< MaxEdit` (typically 1–2) |
 | `search_wildcard(H, Pattern[, K[, Filter]])` | `*` and `?` wildcards |
+| `search_bool(H, Query[, K[, Filter]])` (15.0.0) | boolean: `+t` required, `-t` excluded, bare terms optional, parentheses, `"…"` phrases; no `AND` / `OR` / `NOT` keywords (they are treated as plain terms); ⚠ leaves are **not analysed** (compared byte for byte, so write terms as they are stored); put mixed `+` queries in parentheses for the tree parser: `(+beta alpha)` = documents containing beta |
+
+### `search_fields_bm25f(H, Query, Fields[, K[, Filter]]) -> {ok, Hits} | {error, Reason}` (libbitcask 15.0.0)
+BM25F multi-field search: per document, field term frequencies are combined first,
+`tf~ = Σ_f Weight_f · tf_f / (1 − B_f + B_f · dl_f / avgdl_f)`, then each term saturates once; df = documents containing the term in any
+of the fields, N = documents in the default field (global statistics, same scores before and after a seal). Unlike `search_fields`,
+boosting a short field is not amplified; scoring is exhaustive, so a smaller `K` is a prefix of a larger `K`. With one field and weight 1
+the score equals that field's BM25 (`<<>>` = `search_text`).
+- `Query`: bag of words, terms may carry `^boost`, analysed by the store's analyzer; `+` / `-` / `field:` ⇒ `{error, _}` (fields come
+  from `Fields`).
+- `Fields`: `[{Field, Weight} | {Field, Weight, B}]`, `Field` a binary (`<<>>` = default field), `Weight > 0`, `B ∈ [0, 1]` (default 0.75);
+  an empty list, duplicates or out-of-range values ⇒ `{error, _}`; a malformed term ⇒ `badarg`. Unknown fields are not an error
+  (they contribute 0).
+- `Hits` as in `search_text`: `[{Key, Ord, Score}]`. `Filter` as in the other searches.
+
+On MuSiQue (11,656 passages, title 2 / body 1), R@10: `search_fields` 53.22 → `search_fields_bm25f` 54.82 (SQLite FTS5 55.12).
 
 ### `search_fields_attributed(H, Query[, K[, Filter]]) -> {ok, Hits} | {error, Reason}` (6.8.0)
 The attributed variant of `search_fields`: `Hits :: [{Key, Ord, Score, Fields}]`,
@@ -387,7 +410,7 @@ keeps fetching candidates until it has `K` hits, so fewer than `K` hits means th
 is. Equal-score hits are ordered stably by (segment order, write order within a segment), so a
 smaller `K`'s result is a prefix of a larger `K`'s. The exception is `search_fields` with several
 fields or boost groups: it approximates by taking each field's top-K and summing, so the prefix
-property does not hold there.
+property does not hold there (`search_fields_bm25f` does not have this problem).
 
 ### `search_text_highlight(H, Query[, K[, HlOpts]]) -> {ok, Hits} | {error, Reason}` (12.0.0)
 Full-text search with highlight snippets: hits and ordering are those of `search_text`, and
@@ -422,6 +445,51 @@ FieldSnippets}]`, where the first four elements are exactly those of `search_fie
   (defaults shown; all optional; `max_fragments` is per field). Unknown keys, non-binary tags and
   non-positive integers are `badarg`.
 - KV mode → `{error, no_index}`.
+
+### `analyze(H, Text[, Side]) -> {ok, Result} | {error, Reason}` (15.0.0)
+Tokenizes `Text` with the analyzer this store was created with (`whitespace` / `ngram` / `jieba`, including
+stop words, minimum token length and stemming; the same instance that indexes documents). Meant for callers
+that pick terms and compute IDF themselves (e.g. choosing "bridge" terms in multi-hop retrieval); pair it
+with `term_stats`.
+
+```erlang
+{ok, #{normalized => binary(),
+       tokens => [{Term :: binary(), Position, StartByte, EndByte, Kind :: original | synonym}]}}
+```
+
+- `Side = index` (default): the way documents are tokenized on write. `Side = query`: the query-side
+  pipeline — additionally applies the synonym expansion `search_text` does to the query string; expanded
+  terms have `Kind = synonym` and reuse the source term's `Position` and offsets. The deduplicated `Term`
+  set is exactly the set of terms `search_text` looks up.
+- One entry per occurrence, ordered by `(Position, StartByte, EndByte, originals before synonyms, Term)`.
+  Offsets `[StartByte, EndByte)` refer to `normalized` (`Text` after NFKC + lowercasing); for input that is
+  already normalized (lowercase ASCII, common CJK) `normalized =:= Text`. With stemming on, `Term` is the
+  stem while the slice is the original word form; synonym entries' `Term` also differs from the slice.
+- Read-only on the analyzer; does not touch index data and does not wait for indexing to catch up. An
+  empty string gives `tokens => []`.
+- Any other `Side` → `function_clause`; non-binary `Text` → `badarg`; KV mode → `{error, no_index}`.
+
+### `term_stats(H, [Field,] Terms) -> {ok, Stats} | {error, Reason}` (15.0.0)
+BM25 statistics for a list of **already tokenized** terms (usually the `Term`s from `analyze`) on one field.
+Terms are matched byte for byte; they are not run through the analyzer again.
+
+```erlang
+{ok, #{doc_count => N, sum_doc_len => SumDl, df => [non_neg_integer()]}}   % df in the order of Terms
+```
+
+- `Field`: `undefined` (the default of `term_stats/2`) or `<<>>` = the default field (as `search_text`);
+  any other binary = that named field (as `field:term` in `search_fields`); an unknown field gives all zeros.
+- The numbers are **bit-for-bit** the ones BM25 scoring uses right now:
+  `idf = ln(1 + (N − df + 0.5) / (df + 0.5))`, `avgdl = SumDl / N`, `k1 = 1.2`, `b = 0.75`. The call first
+  passes the read barrier (all previously completed writes are counted), then gathers **one** segment view
+  for all three numbers.
+- Deletes / overwrites only flip liveness bits, so all three numbers **converge per segment**: a segment
+  whose documents are all dead drops out immediately; otherwise they are corrected at the checkpoint seal /
+  segment merge and may overestimate until then (`df` includes deleted documents and can exceed the live
+  count). Under concurrent writes `N` and `df` in one call are not guaranteed to be from the same instant;
+  they are exact once writes stop.
+- `Terms` not a proper list of binaries, or `Field` neither `undefined` nor a binary → `badarg`; KV mode →
+  `{error, no_index}`.
 
 ---
 

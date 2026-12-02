@@ -1,0 +1,10 @@
+{application, bitcask_sag,
+ [
+  {description, "SAG retrieval family over bitcask: judge-driven multi-hop retrieval (SAG2) + author-structure graph lanes"},
+  {vsn, "15.0.0"},
+  {modules, []},
+  {registered, []},
+  %% 库应用：没有进程树。bitcask 后端（bitcask_sag_bitcask）的图层写入走 bitcask 的事务层，要 bitcask 应用已启动。
+  {applications, [kernel, stdlib, crypto, bitcask]},
+  {env, []}
+ ]}.

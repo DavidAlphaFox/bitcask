@@ -3,6 +3,55 @@
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。
 格式大致遵循 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [15.0.0] — 2026-12-02
+
+升级 libbitcask **13.1.2 → 15.0.0**（跨上游 13.2.0 / 14.0.0 / 15.0.0 三版：S80、S81、S82、S75-3、S83；TASK M31、M32、M33）。submodule 从
+`90fdc5f` 切到 `810b9c2`（tag `15.0.0`）。上游 14.0.0 / 15.0.0 的 C++ ABI 破坏（`SOVERSION` 14 / 15）对本库无影响（从源码编、静态带入）；
+C API 只追加，盘上格式不变，已有目录直接打开。另有新应用 `bitcask_sag`（TASK C2、S2）。`bitcask`、`bitcask_cypher`、`bitcask_sag`
+的 `vsn` 都是 15.0.0；`bitcask_cypher` 本身没有变化。（原定的 13.3.0 与 14.0.0 都没有发出去，内容并入本版；NIF 多了入口，要重编。）
+
+### Added
+
+- **新应用 `bitcask_sag`**（`apps/bitcask_sag`，TASK C2）：SAG 检索族的 Erlang 版——判定驱动的多跳检索（SAG2：BM25 初召 →
+  打分器判 → 桥接词与图通道扩展 → 带共享上下文再判 → 合并）+ 作者结构的图扩展，移植自 Keelson `clj-sag` / `clj-sag-bitcask`。
+  只有能力、不带 agent 与模型：打分器由宿主实现成一个 map 交进来。带 bitcask 存储后端（自建目录用检索库自己的真实 df，或只读接入
+  宿主已有的库）、内存参考后端、jieba 词典切词器（名字表整名识别）。明细见该应用的 README、`doc/sag-zh.md` 与 CHANGELOG。
+- `bitcask:search_bool/2,3,4`：布尔检索（libbitcask `bool_search`：`+` 必须、`-` 排除、裸词可选、括号、引号短语），返回同 `search_text`。
+  叶子不过分析器（原样逐字节比对）；没有 AND / OR / NOT 关键字。打分与 `search_text` 同口径（全局统计；
+  libbitcask 13.2.0 在段封口前按各 building 段的统计打分、排序会错，本库报上游后在 14.0.0 修好，见下面 Fixed）。
+- `bitcask:checkpoint/1`：手动 checkpoint（libbitcask `Cask::checkpoint`）。把崩溃恢复的重放窗口收到「自本次调用以来」；检索库的
+  building 段随之封口，删除 / 覆盖造成的 `term_stats` 高估（building 段里的）这一刻归正。
+- **`bitcask:analyze/2,3`**：用这棵库建库时定的分析器（`whitespace` / `ngram` / `jieba`，连同停用词、词干等配置）切词，回
+  `{ok, #{normalized => Bin, tokens => [{Term, Position, StartByte, EndByte, original | synonym}]}}`，偏移落在 `normalized`
+  （NFKC + 小写后的原文）上。`Side = index`（缺省）是写文档时的切法；`query` 再加 `search_text` 对查询串做的同义词展开，
+  展开出的词标 `synonym`。非检索库 `{error, no_index}`。
+- **`bitcask:term_stats/2,3`**：一组已切好的词在默认字段（`undefined` / `<<>>`）或某个命名字段上的
+  `{ok, #{doc_count => N, sum_doc_len => SumDl, df => [DF]}}`，与此刻 BM25 打分用的数逐位一致（先过读屏障，再一次段视图取齐）。
+  删除后按段收敛，封口 / 段合并前可能高估。给要自己挑词、自己算 IDF 的调用方用（如多跳检索挑桥接词）。
+- **`bitcask:search_fields_bm25f/3,4,5`**（M33）：BM25F 多字段检索（libbitcask 15.0.0 `search_fields_bm25f`，本库报的反馈）。先按文档合成各字段词频、
+  每个词饱和一次，df = 任一参与字段含该词的文档数；给标题这类短字段加权不再被放大，也没有 `search_fields` 逐字段先截 top-K 的近似。
+  `Fields = [{Field, Weight} | {Field, Weight, B}]`。MuSiQue 上 R@10：`search_fields` 53.22 → 54.82（FTS5 55.12）。
+- `bitcask_sag` 的 bitcask 后端新选项 `field_scoring => per_field | bm25f`（缺省 `per_field`，行为不变）；`bm25f` 走上面的新函数。MuSiQue 上
+  bitcask_sag 的 BM25 初召 R@10 49.53 → 52.83、AE@10 13.70 → 16.70（评估脚本的论文口径后端改用 `bm25f`）。
+- `bitcask_sag`：按论文对齐的多轮检索（论文档 `bitcask_sag:paper_defaults/0`：H = 2 轮、每轮带共享上下文重判、最终轮附暂定分；与论文作者参考实现的
+  oracle 夹具逐轮对过）与论文口径的词和名字（jieba 搜索模式、拉丁连写词、名字短语口径、正文 df、名字修复、每词检索并发；
+  bitcask 后端布局升 `erl-2`，旧目录打开时自动升级）、切块辅助与 R@k / AE@k 评估（含 MuSiQue 与规模基准脚本）。缺省（紧凑档）行为不变。明细见 `apps/bitcask_sag/CHANGELOG.md` 与 `apps/bitcask_sag/doc/sag2-paper-design-zh.md`（TASK S2）。
+
+### Fixed
+
+- **（随 libbitcask 14.0.0）布尔 / 短语 / 近邻 / 模糊 / 通配检索在新写入后排序错**（上游 S82，本库报的反馈
+  `feedbacks/2026-12-02-bool-and-per-segment-searches-score-with-local-stats-before-seal.md`）：段封口（checkpoint / 自动封口 / 重开）之前，
+  这五种检索按各分片 building 段自己的统计打分，同样的正文分不同、`(+beta alpha)` 会把不含 alpha 的文档排在前面。现在与 `search_text` 同口径。
+  `search_bool/2,3,4`、`search_phrase`、`search_near`、`search_fuzzy`、`search_wildcard` 与 `bitcask_sag` 的桥接词那一路都受益；结果集合本来就对。
+- **（随 libbitcask 13.2.0）查询缓存在统计重定基准时不失效**（上游 S81）：building 段封口、分片 building 段合并封口、段合并、
+  删除使某段全死这四件事改变全局 N / Σdl / df，原先缓存只按改动的词失效，同一查询命中缓存时会回旧统计算出的分；现在这四处都让
+  整个查询缓存失效。新增 / 删除文档带来的 N、avgdl 微变仍只按改动的词失效（上游记为不修），到下一次封口 / 合并清掉。
+
+### Changed
+
+- `range/2,3`、`range_fold/5` 的批量取数（NIF `cask_range_next_batch`）改用上游 S75-3 的 `CaskRangeIter::next_batch_view`：一次取整批、
+  直接拷进 Erlang binary，省掉每行一份中间拷贝。语义不变。
+
 ## [13.2.0] — 2026-11-25
 
 ### Added

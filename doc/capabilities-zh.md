@@ -33,6 +33,11 @@ English API: [`api-en.md`](api-en.md)。完整函数签名与参数见
 
 - 分析器支持 `whitespace`、`ngram`、`jieba`。jieba 词典可用 `{dict_path, Path}`
   指定；同义词词典在 open 时通过 `{synonym_file, Path}` 固定。
+- `analyze/2,3` 用库自己的分析器切词（带偏移，查询侧带同义词展开），`term_stats/2,3`
+  给出与 BM25 打分逐位一致的 N / Σdl / df，供调用方自己挑词、算 IDF。
+- `search_bool/2,3,4` 布尔检索（叶子不过分析器）；`checkpoint/1` 手动落检查点（顺带让删除后的 N / df 归正）。
+- 判定驱动的多跳检索（SAG2）在独立应用 `apps/bitcask_sag`：BM25 初召 + 宿主的打分器 + 桥接词 / 图通道扩展，只有能力、
+  不带模型，见 [`apps/bitcask_sag/doc/sag-zh.md`](../apps/bitcask_sag/doc/sag-zh.md)。
 - 向量引擎：`hnsw`（默认内存图）、`ivfrq`（磁盘档）、`diskann`（实验性）。
   引擎在首次写入前选定并持久化，重开不符返回 `{error, mode_mismatch}`。
 - 度量支持 `cosine`、`dot`、`l2`；三者统一为“分数越大越相似”。磁盘引擎要求

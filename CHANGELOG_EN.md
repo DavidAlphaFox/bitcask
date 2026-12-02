@@ -3,6 +3,71 @@
 中文版见 [`CHANGELOG.md`](CHANGELOG.md)。
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [15.0.0] — 2026-12-02
+
+Upgrades libbitcask **13.1.2 → 15.0.0** (across upstream 13.2.0 / 14.0.0 / 15.0.0: S80, S81, S82, S75-3, S83; TASK M31, M32, M33). The
+submodule moves from `90fdc5f` to `810b9c2` (tag `15.0.0`). The upstream 14.0.0 / 15.0.0 C++ ABI breaks (`SOVERSION` 14 / 15) do not
+affect this library (built from source, linked statically); the C API only gains symbols and the on-disk format is unchanged, so existing
+directories open as is. Also adds the new application `bitcask_sag` (TASK C2, S2). The `vsn` of `bitcask`, `bitcask_cypher` and
+`bitcask_sag` is 15.0.0; `bitcask_cypher` itself is unchanged. (The planned 13.3.0 and 14.0.0 were never shipped; their changes are part of
+this release. The NIF gained entry points and must be rebuilt.)
+
+### Added
+
+- **New application `bitcask_sag`** (`apps/bitcask_sag`, TASK C2): the Erlang version of the SAG retrieval family — judge-driven
+  multi-hop retrieval (SAG2: BM25 recall → judge → bridge-term and graph-lane expansion → second judging round with shared context →
+  merge) plus graph expansion over author-written structure, ported from Keelson's `clj-sag` / `clj-sag-bitcask`. Capabilities only, no
+  agent and no model: the host passes in its own judge as a map. Ships a bitcask storage backend (its own directory with the search
+  store's real df, or read-only over a host's existing store), an in-memory reference backend and a jieba-dictionary segmenter with
+  whole-name recognition. Details in the application's README, `doc/sag-en.md` and CHANGELOG.
+- `bitcask:search_bool/2,3,4`: boolean search (libbitcask `bool_search`: `+` required, `-` excluded, bare terms optional, parentheses,
+  quoted phrases), same return shape as `search_text`. Leaves are not analysed (compared byte for byte); there are no AND / OR / NOT
+  keywords. Scored like `search_text` (global statistics; libbitcask 13.2.0 scored with each building segment's own statistics before a
+  seal and got the ranking wrong — reported from here and fixed in 14.0.0, see Fixed below).
+- `bitcask:checkpoint/1`: manual checkpoint (libbitcask `Cask::checkpoint`). Limits crash-recovery replay to what came after the call;
+  the search store's building segment is sealed as well, so `term_stats` overestimates from deletes / overwrites in the building segment
+  are corrected at that point.
+- **`bitcask:analyze/2,3`**: tokenizes text with the analyzer the store was created with (`whitespace` / `ngram` / `jieba`, including
+  stop words, stemming etc.) and returns `{ok, #{normalized => Bin, tokens => [{Term, Position, StartByte, EndByte, original | synonym}]}}`;
+  offsets refer to `normalized` (the text after NFKC + lowercasing). `Side = index` (default) is how documents are tokenized on write;
+  `query` additionally applies the synonym expansion `search_text` does to the query string, with expanded terms tagged `synonym`.
+  Non-search stores return `{error, no_index}`.
+- **`bitcask:term_stats/2,3`**: `{ok, #{doc_count => N, sum_doc_len => SumDl, df => [DF]}}` for a list of already tokenized terms on the
+  default field (`undefined` / `<<>>`) or a named field — bit-for-bit the numbers BM25 scoring uses right now (read barrier first, then one
+  segment view for all three). After deletes the numbers converge per segment and may overestimate until the seal / segment merge. For
+  callers that pick terms and compute IDF themselves (e.g. bridge terms in multi-hop retrieval).
+- **`bitcask:search_fields_bm25f/3,4,5`** (M33): BM25F multi-field search (libbitcask 15.0.0 `search_fields_bm25f`, reported from here). Field
+  term frequencies are combined per document and each term saturates once; df = documents containing the term in any of the fields.
+  Boosting a short field such as a title is no longer amplified, and there is no per-field top-K approximation as in `search_fields`.
+  `Fields = [{Field, Weight} | {Field, Weight, B}]`. On MuSiQue, R@10: `search_fields` 53.22 → 54.82 (FTS5 55.12).
+- `bitcask_sag`'s bitcask backend gains `field_scoring => per_field | bm25f` (default `per_field`, unchanged behaviour); `bm25f` uses the new
+  function. On MuSiQue, bitcask_sag's BM25 initial retrieval goes from R@10 49.53 to 52.83 and AE@10 13.70 to 16.70 (the evaluation
+  script's paper-style backend now uses `bm25f`).
+- `bitcask_sag`: paper-aligned multi-round retrieval (paper preset `bitcask_sag:paper_defaults/0`: H = 2 rounds, rejudging with shared context
+  every round, final round with tentative scores; checked round by round against the oracle fixture of the paper authors' reference
+  implementation), plus paper-style terms and names (jieba search mode, connected Latin tokens, phrase-mode names, body-only df, name
+  repair, concurrent per-term searches; the bitcask backend layout moves to `erl-2`, old directories are upgraded on open), a chunking helper and R@k / AE@k evaluation (with MuSiQue and scale benchmark scripts). The default
+  (compact) behaviour is unchanged. Details in `apps/bitcask_sag/CHANGELOG.md` and
+  `apps/bitcask_sag/doc/sag2-paper-design-zh.md` (TASK S2).
+
+### Fixed
+
+- **(via libbitcask 14.0.0) Boolean / phrase / near / fuzzy / wildcard search ranked wrongly after fresh writes** (upstream S82, reported from
+  here: `feedbacks/2026-12-02-bool-and-per-segment-searches-score-with-local-stats-before-seal.md`): before a segment seal (checkpoint /
+  automatic seal / reopen) these five searches scored with each building shard's own statistics, so identical text scored differently and
+  `(+beta alpha)` could rank a document without alpha first. They are now scored like `search_text`. `search_bool/2,3,4`, `search_phrase`,
+  `search_near`, `search_fuzzy`, `search_wildcard` and the bridge-term searches in `bitcask_sag` all benefit; result sets were already correct.
+- **(via libbitcask 13.2.0) Query cache not invalidated when statistics are rebased** (upstream S81): sealing a building segment, sealing
+  merged shard building segments, segment merges and deletes that kill a whole segment change the global N / Σdl / df, but the cache was
+  only invalidated for the changed terms, so a cached query could return scores computed from stale statistics. All four now invalidate the
+  whole query cache. Small N / avgdl drifts from adding / deleting documents are still invalidated per changed term only (upstream won't fix)
+  and are cleared at the next seal / merge.
+
+### Changed
+
+- Batched fetching for `range/2,3` and `range_fold/5` (NIF `cask_range_next_batch`) now uses upstream S75-3 `CaskRangeIter::next_batch_view`:
+  one call per batch, copied straight into Erlang binaries, without a per-row intermediate copy. Same semantics.
+
 ## [13.2.0] — 2026-11-25
 
 ### Added

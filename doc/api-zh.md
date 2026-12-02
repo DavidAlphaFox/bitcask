@@ -321,6 +321,12 @@ incr(H, K) ->
 ### `is_empty_estimate(Handle) -> boolean()`
 O(1) 估算；写过任何 key 后恒 `false`。
 
+### `checkpoint(Handle) -> ok | {error, Reason}`（15.0.0）
+手动 checkpoint：先等本调用之前的写入全部应用进索引，再把 keydir 快照与检索 checkpoint 落盘，把崩溃恢复的重放窗口收到
+「自本次调用以来」（否则只在干净关库 / merge 收尾时保存）。检索库的 building 段随之封口，删除 / 覆盖让 `term_stats` 的
+N / df 暂时高估的，building 段里的这一刻归正。纯 KV 库只落 keydir 快照。大库可能要秒级（两段等待各 30 s 上界，超时
+`{error, _}`）；只读 / merge_only 句柄 → `{error, read_only}`。
+
 ---
 
 ## BM25 全文搜索（索引模式）
@@ -332,10 +338,22 @@ O(1) 估算；写过任何 key 后恒 `false`。
 |------|---------|
 | `search_text(H, Query[, K[, Filter]])` | 词袋 |
 | `search_phrase(H, Query[, K[, Filter]])` | 精确相邻短语 |
-| `search_fields(H, Query[, K[, Filter]])` | `field:term^boost` 语法；无字段限定词 = 默认字段 |
+| `search_fields(H, Query[, K[, Filter]])` | `field:term^boost` 语法；无字段限定词 = 默认字段。逐字段各算 BM25 再乘 boost 相加——给标题这类短字段加权时会被放大，按字段加权用下面的 `search_fields_bm25f` |
 | `search_near(H, Query, Slop[, K[, Filter]])` | 词按序出现且间隙 `=< Slop`；`Slop=0` 即短语 |
 | `search_fuzzy(H, Query, MaxEdit[, K[, Filter]])` | Levenshtein 编辑距离 `=< MaxEdit`（通常 1–2） |
 | `search_wildcard(H, Pattern[, K[, Filter]])` | `*` 与 `?` 通配 |
+| `search_bool(H, Query[, K[, Filter]])`（15.0.0） | 布尔：`+t` 必须、`-t` 排除、裸词可选、括号、`"…"` 短语；没有 `AND` / `OR` / `NOT` 关键字（会被当成普通词）；⚠ 叶子**不过分析器**（原样逐字节比对，词要写成入库后的形态）；带 `+` 的混合查询加括号走树形解析：`(+beta alpha)` = 含 beta 的文档 |
+
+### `search_fields_bm25f(H, Query, Fields[, K[, Filter]]) -> {ok, Hits} | {error, Reason}`（libbitcask 15.0.0）
+BM25F 多字段检索：先按文档合成各字段的词频 `tf~ = Σ_f Weight_f · tf_f / (1 − B_f + B_f · dl_f / avgdl_f)`，每个词饱和一次；
+df = 在任一参与字段含该词的文档数，N = 默认字段的文档数（全局统计，封口前后同分）。与 `search_fields` 相比，短字段加权不会被放大；
+穷举打分，小 `K` 是大 `K` 的前缀。单字段、权重 1 时与该字段的 BM25 同分（`<<>>` 即 `search_text`）。
+- `Query`：词袋，词可带 `^boost`，过本库的分析器；`+` / `-` / `field:` ⇒ `{error, _}`（字段由 `Fields` 给）。
+- `Fields`：`[{Field, Weight} | {Field, Weight, B}]`，`Field` 是 binary（`<<>>` = 默认字段），`Weight > 0`，`B ∈ [0, 1]`（不给 = 0.75）；
+  空列表、重名、越界 ⇒ `{error, _}`；形态错 ⇒ `badarg`。不存在的字段不报错（贡献 0）。
+- `Hits` 同 `search_text`：`[{Key, Ord, Score}]`。`Filter` 同其它检索。
+
+MuSiQue（11,656 段，标题 2 / 正文 1）上 R@10：`search_fields` 53.22 → `search_fields_bm25f` 54.82（SQLite FTS5 55.12）。
 
 ### `search_fields_attributed(H, Query[, K[, Filter]]) -> {ok, Hits} | {error, Reason}`（6.8.0）
 `search_fields` 的命中归属版：`Hits :: [{Key, Ord, Score, Fields}]`，
@@ -345,7 +363,7 @@ O(1) 估算；写过任何 key 后恒 `false`。
 `Filter` 是 meta filter（见下），`undefined` 表示不过滤。带 filter 时引擎会补取到 `K` 条：
 返回少于 `K` 条，就说明满足条件的只有这么多。
 同分命中按 (段次序, 段内写入序) 稳定排序：小 `K` 的结果是大 `K` 结果的前缀。
-例外：`search_fields` 有多个字段或多个 boost 组时，结果是逐字段取 top-K 再求和的近似值，不保证这种前缀关系。
+例外：`search_fields` 有多个字段或多个 boost 组时，结果是逐字段取 top-K 再求和的近似值，不保证这种前缀关系（`search_fields_bm25f` 没有这个问题）。
 
 ### `search_text_highlight(H, Query[, K[, HlOpts]]) -> {ok, Hits} | {error, Reason}`（12.0.0）
 带高亮片段的全文检索：命中与排序同 `search_text`，`Hits :: [{Key, Ord, Score, [Snippet :: binary()]}]`。
@@ -369,6 +387,38 @@ O(1) 估算；写过任何 key 后恒 `false`。
 - `HlOpts`：`#{pre_tag => <<"<em>">>, post_tag => <<"</em>">>, fragment_size => 120, max_fragments => 3}`（括号内为默认值，
   都可省；`max_fragments` 按字段计）。未知键、非 binary 标签、非正整数 → `badarg`。
 - KV 模式 → `{error, no_index}`。
+
+### `analyze(H, Text[, Side]) -> {ok, Result} | {error, Reason}`（15.0.0）
+用这棵库建库时定的分析器（`whitespace` / `ngram` / `jieba`，连同停用词、最短词长、词干配置；与写文档时同一个实例）切 `Text`。
+给要自己挑词、自己算 IDF 的调用方（如多跳检索挑「桥接词」），配合 `term_stats` 用。
+
+```erlang
+{ok, #{normalized => binary(),
+       tokens => [{Term :: binary(), Position, StartByte, EndByte, Kind :: original | synonym}]}}
+```
+
+- `Side = index`（缺省）：写文档时的切法。`Side = query`：查询侧——再做 `search_text` 对查询串做的同义词展开，
+  展开出来的词 `Kind = synonym`、`Position` 与偏移沿用源词；去重后的 `Term` 集就是 `search_text` 实际去查的词集。
+- 每个出现位一条，按 `(Position, StartByte, EndByte, 原词先于同义词, Term)` 排。偏移 `[StartByte, EndByte)` 落在
+  `normalized`（NFKC + 小写后的 `Text`）上；输入本已规范（小写 ASCII、常见 CJK）时 `normalized =:= Text`。
+  词干开着时 `Term` 是词干、切片是原词形；同义词条目的 `Term` 也不等于切片。
+- 只读分析器、不碰索引数据，不等索引追平。空串 → `tokens => []`。
+- `Side` 取其它值 → `function_clause`；`Text` 不是 binary → `badarg`；KV 模式 → `{error, no_index}`。
+
+### `term_stats(H, [Field,] Terms) -> {ok, Stats} | {error, Reason}`（15.0.0）
+一组**已切好的词**（通常取 `analyze` 给的 `Term`）在某字段上的 BM25 统计，`Term` 逐字节精确查、不再过分析器。
+
+```erlang
+{ok, #{doc_count => N, sum_doc_len => SumDl, df => [non_neg_integer()]}}   % df 与 Terms 同序
+```
+
+- `Field`：`undefined`（`term_stats/2` 的缺省）或 `<<>>` = 默认字段（同 `search_text`）；其它 binary = 该命名字段
+  （同 `search_fields` 的 `field:term`）；没有的字段 → 全 0。
+- 数字与此刻 BM25 打分用的**逐位一致**：`idf = ln(1 + (N − df + 0.5) / (df + 0.5))`，`avgdl = SumDl / N`，`k1 = 1.2`、`b = 0.75`。
+  先过读屏障（之前完成的写入都已计入），再**一次**收集段视图取齐三个数。
+- 删除 / 覆盖只翻存活位，三个数都**按段收敛**：某段文档全死 → 立即扣掉；否则到 checkpoint 封口 / 段合并才归正，
+  之前可能高估，`df` 含已删文档、可能大于活文档数。持续写入时同一次调用里 `N` 与 `df` 不保证同一瞬间；停写后精确。
+- `Terms` 不是 binary 的 proper list、`Field` 不是 `undefined` / binary → `badarg`；KV 模式 → `{error, no_index}`。
 
 ---
 

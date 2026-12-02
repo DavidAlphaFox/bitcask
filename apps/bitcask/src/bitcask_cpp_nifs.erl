@@ -21,11 +21,16 @@
          cask_search_text/3,
          cask_search_text/4,
          cask_search_phrase/3, cask_search_phrase/4,
+         cask_search_bool/3, cask_search_bool/4,
+         cask_checkpoint/1,
          cask_search_fields/3, cask_search_fields/4,
          cask_search_fields_attributed/3, cask_search_fields_attributed/4,
+         cask_search_fields_bm25f/5,
          cask_search_fields_highlight/5,
          cask_search_text_highlight/4,
          cask_update_doc/3,
+         cask_analyze/3,
+         cask_term_stats/3,
          cask_search_near/4, cask_search_near/5,
          cask_search_fuzzy/4, cask_search_fuzzy/5,
          cask_search_wildcard/3, cask_search_wildcard/4,
@@ -106,6 +111,11 @@ cask_search_text(_Ref, _Q, _K)   -> erlang:nif_error({error, not_loaded}).
 %% undefined 视为「无 filter」;其它 term 解析失败 → badarg。
 cask_search_text(_Ref, _Q, _K, _Filter)   -> erlang:nif_error({error, not_loaded}).
 cask_search_phrase(_Ref, _Q, _K) -> erlang:nif_error({error, not_loaded}).
+%% 布尔检索（+必须 / -排除 / 括号 / 引号短语），叶子不过分析器。末位可带 meta Filter。
+cask_search_bool(_Ref, _Q, _K) -> erlang:nif_error({error, not_loaded}).
+cask_search_bool(_Ref, _Q, _K, _F) -> erlang:nif_error({error, not_loaded}).
+%% 手动 checkpoint：ok | {error, _}。
+cask_checkpoint(_Ref) -> erlang:nif_error({error, not_loaded}).
 cask_search_fields(_Ref, _Q, _K) -> erlang:nif_error({error, not_loaded}).
 cask_search_near(_Ref, _Q, _Slop, _K) -> erlang:nif_error({error, not_loaded}).
 cask_search_fuzzy(_Ref, _Q, _MaxEdit, _K) -> erlang:nif_error({error, not_loaded}).
@@ -115,6 +125,8 @@ cask_search_phrase(_Ref, _Q, _K, _F) -> erlang:nif_error({error, not_loaded}).
 cask_search_fields(_Ref, _Q, _K, _F) -> erlang:nif_error({error, not_loaded}).
 %% libbitcask 6.8.0：字段命中归属版。返回 [{Key, Ord, Score, [Field]}]；
 %% 默认字段（text / catch-all）记 <<>>。
+cask_search_fields_bm25f(_Ref, _Q, _Fields, _K, _F) -> erlang:nif_error({error, not_loaded}).
+
 cask_search_fields_attributed(_Ref, _Q, _K) ->
     erlang:nif_error({error, not_loaded}).
 cask_search_fields_attributed(_Ref, _Q, _K, _F) ->
@@ -130,6 +142,12 @@ cask_update_doc(_Ref, _Key, _Patch) -> erlang:nif_error({error, not_loaded}).
 %% 带高亮的全文检索。HlOpts 同上外加 cold => load | skip（缺省 load）。
 %% 返回 [{Key, Ord, Score, [Snippet]}]。
 cask_search_text_highlight(_Ref, _Q, _K, _HlOpts) -> erlang:nif_error({error, not_loaded}).
+%% libbitcask 13.2.0（S80）：用本库分析器切词。Side = index | query。
+%% {ok, #{normalized => binary(), tokens => [{Term, Pos, Start, End, original | synonym}]}}。
+cask_analyze(_Ref, _Text, _Side) -> erlang:nif_error({error, not_loaded}).
+%% libbitcask 13.2.0（S80）：已切好的词的 BM25 统计。Field = undefined | binary()。
+%% {ok, #{doc_count => N, sum_doc_len => SumDl, df => [DF]}}，df 与 Terms 同序。
+cask_term_stats(_Ref, _Field, _Terms) -> erlang:nif_error({error, not_loaded}).
 cask_search_near(_Ref, _Q, _Slop, _K, _F) -> erlang:nif_error({error, not_loaded}).
 cask_search_fuzzy(_Ref, _Q, _MaxEdit, _K, _F) -> erlang:nif_error({error, not_loaded}).
 cask_search_wildcard(_Ref, _Pattern, _K, _F) -> erlang:nif_error({error, not_loaded}).

@@ -6,8 +6,8 @@
 
 Bitcask 是一个用 C++23 实现的日志结构键值存储引擎，通过 Erlang NIF 暴露 API。
 核心支持 KV 读写、有序范围扫描、原子批与隔离事务；在同一引擎上可以启用 BM25
-全文检索、向量近邻搜索和 RRF 混合检索。仓库内还提供 `graphdb` 图层与
-`bitcask_cypher` 图查询语言。
+全文检索、向量近邻搜索和 RRF 混合检索。仓库内还提供 `graphdb` 图层、
+`bitcask_cypher` 图查询语言与 `bitcask_sag` 多跳检索（SAG2）。
 
 架构上是单一 C++23 NIF（`apps/bitcask/cpp/`）加薄 Erlang 门面
 （`apps/bitcask/src/bitcask.erl`）。所有业务调用经 `bitcask_cpp_nifs` 到
@@ -20,6 +20,7 @@ Bitcask 是一个用 C++23 实现的日志结构键值存储引擎，通过 Erla
 | 查函数签名、参数、返回值与错误 | [API 参考](doc/api-zh.md) |
 | 查 openCypher 子集、参数、预编译、游标 | [Cypher 使用说明](apps/bitcask_cypher/doc/cypher-zh.md) |
 | 查语法细节与 bitcask 扩展 | [Cypher 语法参考](apps/bitcask_cypher/doc/cypher-syntax-zh.md) |
+| 判定驱动的多跳检索（桥接词、图通道、打分器接口） | [SAG 使用说明](apps/bitcask_sag/doc/sag-zh.md) |
 | 了解能力边界、模式与常见限制 | [能力与约束](doc/capabilities-zh.md) |
 | 复制常用操作、事务、合并、排错示例 | [实用方法](doc/USAGE.md) |
 | 配置本地嵌入模型与 GPU | [本地嵌入指南](doc/local-embedding-zh.md) |
@@ -31,7 +32,7 @@ Bitcask 是一个用 C++23 实现的日志结构键值存储引擎，通过 Erla
 
 ```erlang
 {deps, [{bitcask, {git_subdir, "https://github.com/DavidAlphaFox/bitcask.git",
-                   {tag, "13.1.2"}, "apps/bitcask"}}]}.
+                   {tag, "15.0.0"}, "apps/bitcask"}}]}.
 ```
 
 rebar3 3.14 起支持 `git_subdir`。它会克隆本仓库，在 `apps/bitcask` 执行构建
@@ -105,6 +106,7 @@ ok = bitcask:close(H).
 |---|---|
 | `apps/bitcask/` | 核心 Erlang 门面、C++ NIF、测试、示例与子模块 |
 | `apps/bitcask_cypher/` | openCypher 子集查询层，只依赖核心公开 API |
+| `apps/bitcask_sag/` | SAG 检索族（判定驱动的多跳检索 + 图扩展），只有能力、不带模型，只依赖核心公开 API |
 | `doc/` | API、能力、实用方法与设计文档 |
 | `CHANGELOG.md` / `CHANGELOG_EN.md` | 版本历史与兼容性说明 |
 | `ROADMAP.md` / `ROADMAP_EN.md` | 路线图 |
@@ -123,6 +125,11 @@ ok = bitcask:close(H).
   数据模型、读写、检索、explain、时间 / 空间类型和限制。
 - [Cypher 语法参考](apps/bitcask_cypher/doc/cypher-syntax-zh.md)：openCypher
   2024.3 对齐语法与 bitcask 扩展。
+
+### SAG 多跳检索
+
+- [SAG 使用说明](apps/bitcask_sag/doc/sag-zh.md)：流水线与参数、打分器接口、bitcask 后端（自建 / 只读接入）、
+  图通道、切词器、与 Keelson 版的差别。
 
 ### 能力与约束
 

@@ -145,6 +145,15 @@ void Atoms::init(ErlNifEnv* env) noexcept {
     cold               = a("cold");
     load               = a("load");
     skip               = a("skip");
+    side_index         = a("index");
+    side_query         = a("query");
+    normalized         = a("normalized");
+    tokens             = a("tokens");
+    original           = a("original");
+    synonym            = a("synonym");
+    doc_count          = a("doc_count");
+    sum_doc_len        = a("sum_doc_len");
+    df                 = a("df");
 }
 
 Atoms& atoms() noexcept { return g_atoms; }

@@ -99,10 +99,11 @@ bool parse_range_options(ErlNifEnv* env, ERL_NIF_TERM list,
     return true;
 }
 
-// 一条 Entry → {K, V, Tstamp, Ord}；want_meta 时 {K, V, Tstamp, Ord, Meta}，
-// Meta 为空 → undefined（与 get 的索引模式形态一致）。
+// 一条 EntryView → {K, V, Tstamp, Ord}；want_meta 时 {K, V, Tstamp, Ord, Meta}，
+// Meta 为空 → undefined（与 get 的索引模式形态一致）。span 借迭代器的存储，
+// 在这里直接拷进 Erlang binary（libbitcask 14.0.0 / S75-3）。
 // 分配失败返回 0（调用方转 allocation_error）。
-ERL_NIF_TERM make_range_entry(ErlNifEnv* env, const CaskRangeIter::Entry& e,
+ERL_NIF_TERM make_range_entry(ErlNifEnv* env, const CaskRangeIter::EntryView& e,
                               bool want_meta) {
     ERL_NIF_TERM key_bin = make_binary_checked(env, e.key);
     ERL_NIF_TERM val_bin = make_binary_checked(env, e.value);
@@ -168,9 +169,12 @@ ERL_NIF_TERM nif_cask_range_start(ErlNifEnv* env, int /*argc*/, const ERL_NIF_TE
 // cask_range_next_batch(IterRef, N) -> {ok, [{K,V,Tstamp,Ord}]} | done | {error,_}
 //   （want_meta 时条目为 {K,V,Tstamp,Ord,Meta}）
 //
-// C++ 侧只有单条 next()，这里在 NIF 内循环——收益是把 N 次 BEAM ↔ NIF 往返
-// 压成一次（与 cask_fold_next_batch 同款权衡）。上限 1024，与 fold 批一致：
-// 再大就该担心单次 NIF 调用占用调度器时间片了。
+// 把 N 次 BEAM ↔ NIF 往返压成一次（与 cask_fold_next_batch 同款权衡）。上限 1024，
+// 与 fold 批一致：再大就该担心单次 NIF 调用占用调度器时间片了。
+// libbitcask 14.0.0（S75-3）：一次 next_batch_view(N) 取整批，key / value / meta 是借迭代器
+// 存储的 span，直接拷进 Erlang binary——不再每行先拷一份 owned Entry（两次堆分配）。
+// span 只活到下一次推进调用，所以必须在本次调用里物化完（这里就是）。语义与逐条 next()
+// 相同：同一快照、同一 lo / hi / prefetch / want_meta / filter、输出序一致。
 // 语义细节：**批未满也可能是到尾**——只要返回的列表比 N 短，调用方就该停。
 ERL_NIF_TERM nif_cask_range_next_batch(ErlNifEnv* env, int /*argc*/, const ERL_NIF_TERM argv[]) {
     ERL_NIF_TERM err;
@@ -182,24 +186,21 @@ ERL_NIF_TERM nif_cask_range_next_batch(ErlNifEnv* env, int /*argc*/, const ERL_N
     }
     if (batch_size > 1024) batch_size = 1024;
 
-    std::vector<CaskRangeIter::Entry> out;
-    out.reserve(static_cast<std::size_t>(batch_size));
-    for (int i = 0; i < batch_size; ++i) {
-        auto r = ih->iter->next();
-        if (!r) return fault_to_term(env, r.error());
-        if (!r->has_value()) break;
-        out.push_back(std::move(**r));
-    }
-    if (out.empty()) return atoms().done;
+    auto r = ih->iter->next_batch_view(static_cast<std::size_t>(batch_size));
+    if (!r) return fault_to_term(env, r.error());
+    const auto batch = *r;
+    if (batch.empty()) return atoms().done;
 
-    // 倒着 cons 以保持字典序（enif_make_list_cell 是 prepend）。
-    ERL_NIF_TERM list = enif_make_list(env, 0);
-    for (auto it = out.rbegin(); it != out.rend(); ++it) {
-        ERL_NIF_TERM entry = make_range_entry(env, *it, ih->want_meta);
+    std::vector<ERL_NIF_TERM> terms;
+    terms.reserve(batch.size());
+    for (const auto& e : batch) {
+        ERL_NIF_TERM entry = make_range_entry(env, e, ih->want_meta);
         if (!entry) return make_error(env, atoms().allocation_error);
-        list = enif_make_list_cell(env, entry, list);
+        terms.push_back(entry);
     }
-    return enif_make_tuple2(env, atoms().ok, list);
+    return enif_make_tuple2(env, atoms().ok,
+                            enif_make_list_from_array(env, terms.data(),
+                                                      static_cast<unsigned>(terms.size())));
 }
 
 // cask_range_release(IterRef) -> ok。idempotent；释放后父 cask 的 keep 仍由

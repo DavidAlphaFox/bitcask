@@ -45,6 +45,7 @@
          merge/1, merge/2, merge/3,
          range/2, range/3, range_fold/5, prefix_succ/1,
          put_batch_atomic/2, put_batch_atomic/3,
+         checkpoint/1,
          txn_commit/2, txn_commit/3, txn_commit/4,
          needs_merge/1,
          needs_merge/2,
@@ -56,12 +57,15 @@
          set_thread_limits/2, thread_limits/0,
            search_text/2, search_text/3, search_text/4,
            search_phrase/2, search_phrase/3, search_phrase/4,
+           search_bool/2, search_bool/3, search_bool/4,
            search_fields/2, search_fields/3, search_fields/4,
+           search_fields_bm25f/3, search_fields_bm25f/4, search_fields_bm25f/5,
            search_fields_attributed/2, search_fields_attributed/3,
            search_fields_attributed/4,
            search_fields_highlight/2, search_fields_highlight/3,
            search_fields_highlight/4, search_fields_highlight/5,
            search_text_highlight/2, search_text_highlight/3, search_text_highlight/4,
+           analyze/2, analyze/3, term_stats/2, term_stats/3,
            search_near/3, search_near/4, search_near/5,
            search_fuzzy/3, search_fuzzy/4, search_fuzzy/5,
            search_wildcard/2, search_wildcard/3, search_wildcard/4,
@@ -559,6 +563,13 @@ put_docs_seq(Handle, [{K, V} | Rest]) ->
 %% 软删除：写一个墓碑 entry。空间在下一次 merge 时回收。
 delete(Handle, Key) ->
     bitcask_cpp_nifs:cask_delete(ref(Handle), Key).
+
+%% 手动 checkpoint（libbitcask Cask::checkpoint）：先等本调用之前的写入全部应用进索引，再把
+%% keydir 快照与检索 checkpoint 落盘，把崩溃恢复的重放窗口收到「自本次调用以来」。检索库的
+%% building 段随之封口：删除 / 覆盖让 term_stats 的 N / df 暂时高估的，building 段里的这一刻归正。
+%% 大库可能要秒级；两段等待各 30 s 上界，超时 {error, _}。只读 / merge_only 句柄 → {error, read_only}。
+checkpoint(Handle) ->
+    bitcask_cpp_nifs:cask_checkpoint(ref(Handle)).
 
 %% fsync 当前 active data file（hintfile 不强制 fsync——hint 丢了
 %% 可以从 data file 重建）。{sync_strategy, o_sync} 模式下 put 已经
@@ -1130,6 +1141,21 @@ search_phrase(Handle, Query, K) ->
 search_phrase(Handle, Query, K, Filter) ->
     bitcask_cpp_nifs:cask_search_phrase(ref(Handle), Query, K, Filter).
 
+%% 布尔检索（libbitcask bool_search）：`+t` 必须、`-t` 排除、裸词可选、括号分组、`"…"` 短语（短语叶子过分析器）。
+%% ⚠️ 没有 AND / OR / NOT 关键字：它们会被当成普通词（libbitcask 文档标题写了 AND/OR/NOT，与解析器不符）。
+%% 打分与 search_text 同口径（全局 N / avgdl / df；libbitcask 14.0.0 起，此前封口前按各 building 段的统计打分、排序会错）。
+%% 返回同 search_text：{ok, [{Key, Ord, Score}]}。⚠️ 叶子**不过分析器**（原样逐字节比对），
+%% 词要与入库后的形态一致（小写、NFKC 后）。带 `+` 的混合查询请加括号走树形解析：
+%% `(+beta alpha)` = 含 beta 的文档、alpha 只加分。
+search_bool(Handle, Query) ->
+    search_bool(Handle, Query, 10).
+
+search_bool(Handle, Query, K) ->
+    bitcask_cpp_nifs:cask_search_bool(ref(Handle), Query, K).
+
+search_bool(Handle, Query, K, Filter) ->
+    bitcask_cpp_nifs:cask_search_bool(ref(Handle), Query, K, Filter).
+
 %% 多字段搜索（S8.6）：支持 `field:term^boost` 语法，跨字段加权合并。
 %% 无字段限定的词等价于默认字段词袋搜索。
 search_fields(Handle, Query) ->
@@ -1140,6 +1166,23 @@ search_fields(Handle, Query, K) ->
 
 search_fields(Handle, Query, K, Filter) ->
     bitcask_cpp_nifs:cask_search_fields(ref(Handle), Query, K, Filter).
+
+%% BM25F 多字段检索（libbitcask 15.0.0 / S83）。与 search_fields 的「逐字段各算 BM25 再乘权重相加」不同：先按文档合成
+%%   tf~ = Σ_f Weight_f · tf_f / (1 − B_f + B_f · dl_f / avgdl_f)
+%% 每个词饱和一次；df = 在任一参与字段含该词的文档数，N = 默认字段的文档数（全局统计，封口前后同分）。给标题这类短字段加权时
+%% 不会被放大；穷举打分，没有逐字段先截 top-k 的近似。单字段、权重 1 时与该字段的 BM25 同分（<<>> 即 search_text）。
+%%   Query  词袋，词可带 `^boost`；`+` / `-` / `field:` ⇒ {error, _}（字段由 Fields 给）。词过本库的分析器。
+%%   Fields [{Field, Weight} | {Field, Weight, B}]：Field 是 binary（<<>> = 默认字段），Weight > 0，B ∈ [0, 1]（不给 = 0.75）。
+%%          空列表 / 重名 / 越界 ⇒ {error, _}；形态错 ⇒ badarg。
+%% 返回同 search_text：{ok, [{Key, Ord, Score}]}。
+search_fields_bm25f(Handle, Query, Fields) ->
+    search_fields_bm25f(Handle, Query, Fields, 10).
+
+search_fields_bm25f(Handle, Query, Fields, K) ->
+    search_fields_bm25f(Handle, Query, Fields, K, undefined).
+
+search_fields_bm25f(Handle, Query, Fields, K, Filter) ->
+    bitcask_cpp_nifs:cask_search_fields_bm25f(ref(Handle), Query, Fields, K, Filter).
 
 %% search_fields 的命中归属版（libbitcask 6.8.0）。每条命中附实际命中的
 %% 字段名列表，跨字段加权合并的分数与排序同 search_fields；默认字段记 <<>>。
@@ -1171,6 +1214,45 @@ search_text_highlight(Handle, Query, K) ->
 
 search_text_highlight(Handle, Query, K, HlOpts) when is_map(HlOpts) ->
     bitcask_cpp_nifs:cask_search_text_highlight(ref(Handle), Query, K, HlOpts).
+
+%% 用这棵库建库时定的分析器切词（libbitcask 13.2.0 / S80）。与写文档时同一个分析器
+%% （ngram / whitespace / jieba，连同停用词、最短词长、词干配置）。给要自己挑词、自己算
+%% IDF 的调用方（如多跳检索挑桥接词），配合 term_stats/2,3 用。
+%%
+%%   Side = index（缺省，写文档时的切法）
+%%        | query（查询侧：再做 search_text 对查询串做的同义词展开，展开出来的词
+%%                 Kind = synonym、位置与偏移沿用源词；去重后的 Term 集就是 search_text
+%%                 实际去查的词集）
+%%   → {ok, #{normalized => binary(),
+%%            tokens => [{Term :: binary(), Position :: non_neg_integer(),
+%%                        StartByte :: non_neg_integer(), EndByte :: non_neg_integer(),
+%%                        Kind :: original | synonym}]}}
+%%   | {error, no_index}（非检索库）| {error, _}
+%% 偏移 [StartByte, EndByte) 落在 normalized（NFKC + 小写后的 Text）上；输入本已规范时
+%% normalized =:= Text。词干开着时 Term 是词干、切片是原词形。只读分析器、不等索引追平。
+analyze(Handle, Text) ->
+    analyze(Handle, Text, index).
+
+analyze(Handle, Text, Side) when Side =:= index; Side =:= query ->
+    bitcask_cpp_nifs:cask_analyze(ref(Handle), Text, Side).
+
+%% 一组已切好的词（通常取 analyze/2,3 给的 Term）的 BM25 统计（libbitcask 13.2.0 / S80）。
+%% Term 逐字节精确查，不再过分析器。
+%%
+%%   Field = undefined | <<>>（默认字段，同 search_text）| binary()（命名字段，同
+%%           search_fields 的 field:term；没有的字段 ⇒ 全 0）
+%%   → {ok, #{doc_count => N, sum_doc_len => SumDl, df => [non_neg_integer()]}}
+%%   | {error, no_index} | {error, _}
+%% df 与 Terms 同序。先过读屏障（之前完成的写入都已计入），再一次段视图收集取齐三者，
+%% 与此刻 BM25 打分用的数逐位一致：idf = ln(1 + (N - df + 0.5) / (df + 0.5))，
+%% avgdl = SumDl / N。删除只翻存活位，三者按段收敛（整段全死立即扣掉，其余到封口 / 段
+%% 合并才归正），之前可能高估、df 可能大于活文档数。持续写入时同一次调用里 N 与 df
+%% 不保证同一瞬间。
+term_stats(Handle, Terms) ->
+    term_stats(Handle, undefined, Terms).
+
+term_stats(Handle, Field, Terms) when is_list(Terms) ->
+    bitcask_cpp_nifs:cask_term_stats(ref(Handle), Field, Terms).
 
 %% search_fields_attributed + 逐字段高亮片段（libbitcask 11.2.0 / S60）。命中、排序、
 %% 命中字段同 search_fields_attributed；每个命中字段一组片段，原文从存储读回（冷热

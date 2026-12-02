@@ -6,6 +6,34 @@ Legend: ✅ committed (will do) · ⚠️ candidate (gated by measurement).
 
 ---
 
+## 15.0.0 shipped
+
+(The planned 13.3.0 and 14.0.0 were never shipped; their changes are part of this release.)
+
+### libbitcask upgrade 13.1.2 → 15.0.0 + tokenization / term statistics + BM25F ✅
+
+libbitcask moves through upstream `13.2.0` (`5d69cf2`), the MAJOR `14.0.0` (`f1ccb92`) and the MAJOR `15.0.0` (`810b9c2`): 14.0.0 /
+15.0.0 break the C++ ABI (`SOVERSION` 14 / 15), which does not affect this library (built from source, linked statically); the C API only
+gains symbols and the on-disk format is unchanged. Wires in the new upstream interfaces: `bitcask:analyze/2,3` (tokenize with the store's
+own analyzer, with offsets and query-side synonym expansion) and `bitcask:term_stats/2,3` (N / Σdl / df, bit-for-bit the numbers BM25
+scoring uses); adds BM25F multi-field search `bitcask:search_fields_bm25f/3,4,5` (field term frequencies combined first, one saturation —
+boosting a short field such as a title is no longer amplified); `range` batches use the upstream zero-allocation batch view. Upstream fixes:
+the query cache not being invalidated when statistics are rebased (S81), and boolean / phrase / near / fuzzy / wildcard search ranking
+wrongly before a seal because of per-segment statistics (S82, reported from here). Details in TASK.md M31, M32, M33.
+
+### New application bitcask_sag: the SAG retrieval family ✅
+
+Judge-driven multi-hop retrieval (SAG2) plus graph expansion over author-written structure, ported from Keelson's `clj-sag` /
+`clj-sag-bitcask`; capabilities only, no agent and no model. The core gained `bitcask:search_bool/2,3,4` and `bitcask:checkpoint/1` for it.
+Details in TASK.md C2 and `apps/bitcask_sag/TASK.md`.
+
+### bitcask_sag: paper-aligned multi-round retrieval + BM25F scoring ✅
+
+The paper preset's multi-round expansion (rejudging with shared context, tentative scores in the final round), paper-style terms and names
+(jieba search mode, connected Latin tokens, phrase-mode names, body-only df, name repair, concurrent per-term searches), chunking and
+R@k / AE@k evaluation; the bitcask backend takes `field_scoring => per_field | bm25f` and the paper preset uses `bm25f` — on MuSiQue the
+BM25 initial retrieval goes from R@10 49.53 to 52.83 and AE@10 13.70 to 16.70. Details in TASK.md M33 and `apps/bitcask_sag/TASK.md` S2.
+
 ## 13.2.0 shipped
 
 ### Graph layout 2: externalized B+ tree directories ✅

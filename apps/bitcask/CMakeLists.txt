@@ -22,7 +22,7 @@ set(BITCASK_PRIV_DIR "${CMAKE_SOURCE_DIR}/priv")
 file(MAKE_DIRECTORY "${BITCASK_PRIV_DIR}")
 
 # ---------------------------------------------------------------------------
-# libbitcask — git submodule at third_party/libbitcask (13.1.2, commit 90fdc5f)。
+# libbitcask — git submodule at third_party/libbitcask (15.0.0, commit 810b9c2)。
 # 提供 C++ 核心库全部 target（bitcask_cask, bitcask_keydir, ...）。
 #
 # ⚠️ 6.2.1 起**不再需要 third_party 符号链接**。此前 libbitcask 的
@@ -188,6 +188,15 @@ file(MAKE_DIRECTORY "${BITCASK_PRIV_DIR}")
 # C API 与盘上格式不变——S69 原子批删除的批头区间（本库提的反馈）、S70 memdelta 落段挪到后台线程、
 # S71 / S76 全表扫描与 range 按视图位置映射读（range 语义变成快照）、S73 重开重放不再回填原文缓存、
 # S75 扫描免分配批视图（本库没用）。
+# 13.2.0：既有 C / C++ ABI 与盘上格式不变（SOVERSION 13），纯新增——S80 Cask::analyze_text /
+# Cask::term_stats（NIF 的 cask_analyze / cask_term_stats 用，见 cpp/nif/nif_cask_text.cpp）；
+# S81 统计重定基准（封口 / 段合并 / 段全死）时查询缓存整体失效。
+# 14.0.0：C++ ABI 破坏（SOVERSION 14，本库从源码编、静态带入，无影响），C API 只追加、盘上格式不变——
+# S82 布尔 / 短语 / 近邻 / 模糊 / 通配检索改用全局 N / avgdl / df 打分（本库提的反馈：封口前各分片
+# building 段分数不可比）；S75-3 CaskRangeIter::next_batch_view（NIF 的 cask_range_next_batch 用它，
+# 见 cpp/nif/nif_cask_range.cpp）。
+# 15.0.0：C++ ABI 破坏（SOVERSION 15，本库从源码编、静态带入，无影响），C API 只追加、盘上格式不变——
+# S83 多字段 BM25F 检索（NIF 的 cask_search_fields_bm25f 用它，见 cpp/nif/nif_cask.cpp）。
 
 # ---------------------------------------------------------------------------
 add_subdirectory("${CMAKE_SOURCE_DIR}/third_party/libbitcask"

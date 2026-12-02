@@ -262,6 +262,17 @@ ERL_NIF_TERM nif_cask_sync(ErlNifEnv* env, int /*argc*/, const ERL_NIF_TERM argv
     return atoms().ok;
 }
 
+// SAG-1：手动 checkpoint（Cask::checkpoint）。先有界等本调用之前的写入全部应用进索引（LSN 前缀
+// 读屏障），再把 keydir 快照 + search.ckpt 落盘；检索库的 building 段随之封口，删除 / 覆盖造成的
+// N / df 高估在这一刻归正（全死段与 building 段里的）。只读 / merge_only 句柄 → {error, read_only}。
+ERL_NIF_TERM nif_cask_checkpoint(ErlNifEnv* env, int /*argc*/, const ERL_NIF_TERM argv[]) {
+    auto h = lock_cask_checked(env, argv[0]);
+    if (!h) return enif_make_badarg(env);
+    auto r = h->cask->checkpoint();
+    if (!r) return fault_to_term(env, r.error());
+    return atoms().ok;
+}
+
 ERL_NIF_TERM nif_cask_close_write_file(ErlNifEnv* env, int /*argc*/,
                                          const ERL_NIF_TERM argv[]) {
     auto h = lock_cask_checked(env, argv[0]);
@@ -320,6 +331,17 @@ ERL_NIF_TERM nif_cask_search_phrase(ErlNifEnv* env, int argc,
         });
 }
 
+// SAG-1：布尔检索（Cask::bool_search：+必须 / -排除 / 括号分组 / 引号短语）。叶子不过分析器（原样比对）。
+ERL_NIF_TERM nif_cask_search_bool(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
+    const auto k = static_cast<std::size_t>(get_topk(env, argv[2]));
+    bool ok = false;
+    auto filter = trailing_filter(env, argc, 3, argv, ok);
+    if (!ok) return enif_make_badarg(env);
+    return run_search(env, argv[0], argv[1],
+        [k, &filter](Cask& c, std::string_view q) {
+            return c.bool_search(q, k, 0, filter.get());
+        });
+}
 
 // S8.6：多字段搜索（field:term^boost）。
 ERL_NIF_TERM nif_cask_search_fields(ErlNifEnv* env, int argc,
@@ -331,6 +353,48 @@ ERL_NIF_TERM nif_cask_search_fields(ErlNifEnv* env, int argc,
     return run_search(env, argv[0], argv[1],
         [k, &filter](Cask& c, std::string_view q) {
             return c.search_fields(q, k, filter.get());
+        });
+}
+
+// libbitcask 15.0.0（S83）：BM25F 多字段检索。
+//   cask_search_fields_bm25f(Ref, Query, Fields, K, Filter)
+//   Fields = [{Field :: binary(), Weight :: number()} | {Field, Weight, B :: number()}]，<<>> = 默认字段；
+//   B 不给 = 库的缺省 b。形态错（不是列表、元素不是 2/3 元组、字段不是 binary、数不是数）⇒ badarg；
+//   取值不合法（空列表、重名、weight ≤ 0、b > 1、查询里有 + / - / field:）⇒ libbitcask 回 kInvalidOption。
+static bool get_number(ErlNifEnv* env, ERL_NIF_TERM t, double& out) {
+    if (enif_get_double(env, t, &out)) return true;
+    ErlNifSInt64 i = 0;
+    if (enif_get_int64(env, t, &i)) { out = static_cast<double>(i); return true; }
+    return false;
+}
+
+ERL_NIF_TERM nif_cask_search_fields_bm25f(ErlNifEnv* env, int argc,
+                                          const ERL_NIF_TERM argv[]) {
+    const auto k = static_cast<std::size_t>(get_topk(env, argv[3]));
+    std::vector<bitcask::search::FieldWeight> fields;
+    ERL_NIF_TERM list = argv[2], head, tail;
+    unsigned len = 0;
+    if (!enif_get_list_length(env, list, &len)) return enif_make_badarg(env);
+    fields.reserve(len);
+    while (enif_get_list_cell(env, list, &head, &tail)) {
+        int arity = 0;
+        const ERL_NIF_TERM* el = nullptr;
+        if (!enif_get_tuple(env, head, &arity, &el) || (arity != 2 && arity != 3)) return enif_make_badarg(env);
+        ErlNifBinary name;
+        if (!enif_inspect_binary(env, el[0], &name)) return enif_make_badarg(env);
+        bitcask::search::FieldWeight fw;
+        fw.field.assign(reinterpret_cast<const char*>(name.data), name.size);
+        if (!get_number(env, el[1], fw.weight)) return enif_make_badarg(env);
+        if (arity == 3 && !get_number(env, el[2], fw.b)) return enif_make_badarg(env);
+        fields.push_back(std::move(fw));
+        list = tail;
+    }
+    bool ok = false;
+    auto filter = trailing_filter(env, argc, 4, argv, ok);
+    if (!ok) return enif_make_badarg(env);
+    return run_search(env, argv[0], argv[1],
+        [k, &fields, &filter](Cask& c, std::string_view q) {
+            return c.search_fields_bm25f(q, fields, k, filter.get());
         });
 }
 

@@ -6,6 +6,30 @@ English: [`ROADMAP_EN.md`](ROADMAP_EN.md)。详细子任务拆分与历史见 [`
 
 ---
 
+## 15.0.0 落地
+
+（原定的 13.3.0 与 14.0.0 都没有发出去，内容并入本版。）
+
+### libbitcask 升级 13.1.2 → 15.0.0 + 分词 / 词统计接口 + BM25F ✅
+
+libbitcask 先后升到上游 `13.2.0`（`5d69cf2`）、MAJOR `14.0.0`（`f1ccb92`）与 MAJOR `15.0.0`（`810b9c2`）：14.0.0 / 15.0.0 破坏 C++ ABI
+（`SOVERSION` 14 / 15），本库从源码编、静态带入，不受影响；C API 只追加，盘上格式不变。接入上游新增的分词与词统计：
+`bitcask:analyze/2,3`（用库自己的分析器切词，带偏移，查询侧带同义词展开）、`bitcask:term_stats/2,3`（与 BM25 打分逐位一致的
+N / Σdl / df）；新接 BM25F 多字段检索 `bitcask:search_fields_bm25f/3,4,5`（先合成各字段词频、一次饱和，标题这类短字段加权不再被
+放大）；`range` 批量取数改用上游的免分配批视图。上游修复：统计重定基准时查询缓存不失效（S81）、布尔 / 短语 / 近邻 / 模糊 / 通配检索
+封口前按段内统计打分导致排序错（S82，本库报的）。明细见 TASK.md M31、M32、M33。
+
+### 新应用 bitcask_sag：SAG 检索族 ✅
+
+判定驱动的多跳检索（SAG2）+ 作者结构的图扩展，移植自 Keelson `clj-sag` / `clj-sag-bitcask`；只有能力，不带 agent 与模型。核心为它补了
+`bitcask:search_bool/2,3,4` 与 `bitcask:checkpoint/1`。明细见 TASK.md C2 与 `apps/bitcask_sag/TASK.md`。
+
+### bitcask_sag：按论文对齐的多轮检索 + BM25F 口径 ✅
+
+论文档的多轮扩展（共享上下文重判、最终轮暂定分）、论文口径的词与名字（jieba 搜索模式、拉丁连写词、名字短语、正文 df、名字修复、
+每词检索并发）、切块与 R@k / AE@k 评估；bitcask 后端可选 `field_scoring => per_field | bm25f`，论文档用 `bm25f`——MuSiQue 上
+BM25 初召 R@10 49.53 → 52.83、AE@10 13.70 → 16.70。明细见 TASK.md M33 与 `apps/bitcask_sag/TASK.md` S2。
+
 ## 13.2.0 落地
 
 ### 图层布局 2：块目录外置 B+ 树 ✅

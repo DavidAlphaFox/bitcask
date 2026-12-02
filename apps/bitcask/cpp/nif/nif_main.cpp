@@ -44,15 +44,20 @@ ERL_NIF_TERM nif_cask_get_ord           (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_put               (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_delete            (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_sync              (ErlNifEnv*, int, const ERL_NIF_TERM[]);
+ERL_NIF_TERM nif_cask_checkpoint        (ErlNifEnv*, int, const ERL_NIF_TERM[]);
+ERL_NIF_TERM nif_cask_search_bool       (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_close_write_file  (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_text       (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_text_4     (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_phrase     (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_fields     (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_fields_attributed(ErlNifEnv*, int, const ERL_NIF_TERM[]);
+ERL_NIF_TERM nif_cask_search_fields_bm25f(ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_fields_highlight(ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_text_highlight(ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_update_doc        (ErlNifEnv*, int, const ERL_NIF_TERM[]);
+ERL_NIF_TERM nif_cask_analyze           (ErlNifEnv*, int, const ERL_NIF_TERM[]);
+ERL_NIF_TERM nif_cask_term_stats        (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_near       (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_fuzzy      (ErlNifEnv*, int, const ERL_NIF_TERM[]);
 ERL_NIF_TERM nif_cask_search_wildcard   (ErlNifEnv*, int, const ERL_NIF_TERM[]);
@@ -107,14 +112,19 @@ ErlNifFunc kNifFuncs[] = {
     {"cask_put",               3, guarded<nif_cask_put>,              0},
     {"cask_delete",            2, guarded<nif_cask_delete>,           0},
     {"cask_sync",              1, guarded<nif_cask_sync>,             ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"cask_checkpoint",        1, guarded<nif_cask_checkpoint>,       ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"cask_close_write_file",  1, guarded<nif_cask_close_write_file>, ERL_NIF_DIRTY_JOB_IO_BOUND},
     // 搜索
     {"cask_search_text",       3, guarded<nif_cask_search_text>,     ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_text",       4, guarded<nif_cask_search_text_4>,   ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_phrase",      3, guarded<nif_cask_search_phrase>,   ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_phrase",      4, guarded<nif_cask_search_phrase>,   ERL_NIF_DIRTY_JOB_CPU_BOUND},
+    {"cask_search_bool",        3, guarded<nif_cask_search_bool>,     ERL_NIF_DIRTY_JOB_CPU_BOUND},
+    {"cask_search_bool",        4, guarded<nif_cask_search_bool>,     ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_fields",      3, guarded<nif_cask_search_fields>,   ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_fields",      4, guarded<nif_cask_search_fields>,   ERL_NIF_DIRTY_JOB_CPU_BOUND},
+    {"cask_search_fields_bm25f", 5,
+     guarded<nif_cask_search_fields_bm25f>, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_fields_attributed", 3,
      guarded<nif_cask_search_fields_attributed>, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_fields_attributed", 4,
@@ -126,6 +136,10 @@ ErlNifFunc kNifFuncs[] = {
     {"cask_search_text_highlight", 4,
      guarded<nif_cask_search_text_highlight>, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"cask_update_doc",         3, guarded<nif_cask_update_doc>,      ERL_NIF_DIRTY_JOB_IO_BOUND},
+    // libbitcask 13.2.0（S80）：分词只跑分析器（jieba 词典查找）⇒ CPU 型；
+    // 词统计先过读屏障（可能等 flush 追平）⇒ IO 型。
+    {"cask_analyze",            3, guarded<nif_cask_analyze>,         ERL_NIF_DIRTY_JOB_CPU_BOUND},
+    {"cask_term_stats",         3, guarded<nif_cask_term_stats>,      ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"cask_search_near",        4, guarded<nif_cask_search_near>,     ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_near",        5, guarded<nif_cask_search_near>,     ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"cask_search_fuzzy",       4, guarded<nif_cask_search_fuzzy>,    ERL_NIF_DIRTY_JOB_CPU_BOUND},

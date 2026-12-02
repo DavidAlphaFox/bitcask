@@ -195,6 +195,17 @@ struct Atoms {
     ERL_NIF_TERM cold;
     ERL_NIF_TERM load;
     ERL_NIF_TERM skip;
+    // libbitcask 13.2.0（S80）接入：cask_analyze 的侧别（index | query）、结果键与词的
+    // 来源标记，cask_term_stats 的结果键。side_ 前缀只为避开 C 的 index()。
+    ERL_NIF_TERM side_index;
+    ERL_NIF_TERM side_query;
+    ERL_NIF_TERM normalized;
+    ERL_NIF_TERM tokens;
+    ERL_NIF_TERM original;
+    ERL_NIF_TERM synonym;
+    ERL_NIF_TERM doc_count;
+    ERL_NIF_TERM sum_doc_len;
+    ERL_NIF_TERM df;
 
     // 线程安全: 否（写入静态状态）；仅 on_load 调用一次。
     void init(ErlNifEnv* env) noexcept;
