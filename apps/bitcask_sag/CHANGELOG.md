@@ -2,6 +2,23 @@
 
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。版本号与仓库根目录的 bitcask 同步。
 
+## [15.2.0] — 2026-12-02
+
+随 `bitcask` 15.2.0 发布（TASK M36）：论文档接真打分器时能跑完全部轮次；评估加 System One 打分器。⚠ 行为变化：论文档缺省不再限时。
+
+### Added
+
+- 评估用的 System One 打分器 `test/bitcask_sag_systemone_judge.erl`（不进产物；TypeSafe System One 协议，本地 Laya 与云上决策模型都说它）：请求的字段与
+  键序都照论文参考实现记下的 Jev 请求（有测试比对；键序有意义——Laya 按收到的 JSON 键序拼提示）；上下文按 `context_ids` 取单元拆出标题，最终轮带暂定分与
+  说明；`context => none | N`、`context_chars`、`passage_chars` 给短窗口模型截短。`scripts/musique_eval.escript` 加 `--judge s1` 与
+  `--s1-url` / `--s1-model` / `--s1-key-env` / `--s1-context` / `--s1-batch` 等、`--budget-ms`（缺省不限）、`--max-judgments`。
+
+### Changed
+
+- 论文档 `paper_defaults/0` 的墙钟预算 `budget_ms` 缺省 20000 → `infinity`（论文没有时间预算；真打分器一问要几十秒到几分钟，原来的 20 秒让论文档
+  在第一轮之后就被截断、没有多跳扩展）；工具档 `tool_defaults/0` 缺省 60000（给 Agent 当工具调用，要有上限）。紧凑档仍是 20000。
+  `budget_ms` 照旧是调用参数，每次调用都可覆盖；新增可取 `infinity`。
+
 ## [15.1.0] — 2026-12-02
 
 随 `bitcask` 15.1.0 发布（TASK M34、M35）：BM25 初召与论文对齐。⚠ 行为变化：bitcask 后端 `field_scoring` 缺省改 `bm25f`，只有 any 词的检索排序变了。

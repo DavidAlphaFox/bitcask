@@ -362,6 +362,8 @@ S2-1～S2-4 只动流水线与核（不碰后端布局），可先合；S2-5～S
 - **MuSiQue 脚本** `scripts/musique_eval.escript`：HippoRAG `reproduce/dataset/musique{,_corpus}.json`（1000 题、11,656 段，与论文同），
   金标准 2648 段全部能按 标题 + 正文 唯一对到语料。论文口径后端入库 4 s。读数（2026-12-02）：BM25 R@10 49.53（论文 54.50）；
   sag2 + 合成 gold 打分器 R@2 77.96 / R@5 91.35 / AE@10 79.50、每问 272 次判定、p50 80 ms；没打分器时 sag2 退成检索序（≈ BM25）。
-  BM25 差的 5 点来自 FTS5 与本库 BM25 的实现差异（未调；紧凑口径后端 47.25 更低）。真打分器经 `--judge mod:M` 接入后才能与论文的 Jev 数字比。
+  BM25 差的 5 点来自 FTS5 与本库 BM25 的实现差异（未调；紧凑口径后端 47.25 更低）。真打分器经 `--judge mod:M` 接入后才能与论文的 Jev 数字比；
+  System One 协议的决策模型（本地 Laya 或云上）用 `--judge s1` 接入（打分器 `test/bitcask_sag_systemone_judge.erl`，不进产物）。
+  论文档的墙钟预算 `budget_ms` 缺省不限（真打分器一问要几十秒到几分钟，限时会在第一轮后截断、没有多跳扩展）。
 - **规模基准** `scripts/scale_bench.escript`：合成语料（Zipf 词表 + 两词大写名字串成链）。1 万单元每问 p50 148 / 127 ms
   （search_concurrency 1 / 8），10 万单元 282 / 175 ms；判定 / 问 272（1 万）、338（10 万），最多 340——与论文约 331 同量级、在 §10-7 的上限内。

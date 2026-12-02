@@ -2,6 +2,27 @@
 
 中文版见 [`CHANGELOG.md`](CHANGELOG.md). Versions follow bitcask at the repository root.
 
+## [15.2.0] — 2026-12-02
+
+Released with `bitcask` 15.2.0 (TASK M36): the paper preset runs all rounds with a real judge; evaluation gains a System One judge.
+⚠ Behaviour change: the paper preset no longer has a time limit by default.
+
+### Added
+
+- An evaluation-only System One judge `test/bitcask_sag_systemone_judge.erl` (not shipped; the TypeSafe System One protocol spoken by local
+  Laya and cloud decision models): request fields and key order follow the Jev requests recorded by the paper's reference implementation
+  (checked by a test; key order matters — Laya builds its prompt in the received JSON key order); context units are fetched by
+  `context_ids` to split titles, and the final round carries tentative scores and their note; `context => none | N`, `context_chars`,
+  `passage_chars` clip for short-window models. `scripts/musique_eval.escript` gains `--judge s1` with `--s1-url` / `--s1-model` /
+  `--s1-key-env` / `--s1-context` / `--s1-batch` etc., `--budget-ms` (default no limit) and `--max-judgments`.
+
+### Changed
+
+- The paper preset `paper_defaults/0` now defaults the wall-clock budget `budget_ms` to `infinity` instead of 20000 (the paper has no time
+  budget; a real judge takes tens of seconds to minutes per question, so 20 s cut the paper preset off after round 1 with no multi-hop
+  expansion); the tool preset `tool_defaults/0` defaults to 60000 (tool calls from an agent need a limit). The compact preset stays at
+  20000. `budget_ms` is still a per-call option and can be overridden on every call; `infinity` is now accepted.
+
 ## [15.1.0] — 2026-12-02
 
 Released with `bitcask` 15.1.0 (TASK M34, M35): the BM25 initial retrieval now matches the paper. ⚠ Behaviour change: the bitcask

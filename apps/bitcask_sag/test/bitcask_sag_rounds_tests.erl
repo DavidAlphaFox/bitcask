@@ -205,6 +205,9 @@ presets_test() ->
                   maps:get(accept_floor, P), maps:get(ctx_mode, P)}),
     T = bitcask_sag:tool_defaults(),
     ?assertEqual({1, 20}, {maps:get(hops, T), maps:get(k, T)}),
+    %% 墙钟预算：缺省值随预设，调用时可覆盖
+    ?assertEqual({20000, infinity, 60000}, {maps:get(budget_ms, bitcask_sag:compact_defaults()), maps:get(budget_ms, P),
+                                            maps:get(budget_ms, T)}),
     ?assertNotEqual(nomatch, binary:match(bitcask_sag:paper_criterion(en), <<"necessary evidence in a fully supported answer chain">>)),
     ?assertNotEqual(nomatch, binary:match(bitcask_sag:paper_criterion(zh), <<"必要证据"/utf8>>)).
 
@@ -362,3 +365,19 @@ memory_accent_alias_test() ->
     bitcask_sag_memory:close(C).
 
 u(S) -> unicode:characters_to_binary(S).
+
+%% budget_ms = infinity（论文档缺省）：慢打分器也跑完全部轮次；显式给小预算 ⇒ 第一轮后截断。
+budget_infinity_runs_all_rounds_test() ->
+    {C, Seg} = chain(),
+    Tab = ets:new(reqs, [public]),
+    J0 = table_judge(chain_scores(), -3.0, Tab),
+    Slow = J0#{score => fun(Req, Ts) -> timer:sleep(30), (maps:get(score, J0))(Req, Ts) end},
+    R = run(C, <<"alpha">>, paper(Seg, Slow, #{hops => 2})),
+    ?assertEqual(false, maps:get(cut, maps:get(trace, R))),
+    ?assertNotEqual(budget, maps:get(stop, maps:get(trace, R))),
+    ?assert(length(rounds(R)) >= 2),
+    R2 = run(C, <<"alpha">>, paper(Seg, Slow, #{hops => 2, budget_ms => 10})),
+    ?assertEqual(budget, maps:get(stop, maps:get(trace, R2))),
+    ?assertEqual(1, length(rounds(R2))),
+    ets:delete(Tab),
+    bitcask_sag_memory:close(C).

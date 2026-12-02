@@ -114,7 +114,7 @@ The budget is sized for CPU judges (both host applications converged on these nu
 | `expand` | `structure` | `structure` (graph lanes first, bridge terms fill up) / `interleave` (round-robin with bridge-term lists) / `terms_only` |
 | `context` / `context_chars` | 3 / 60 | accepted evidence passed to round 2, and its truncation |
 | `judge_chars` / `question_chars` / `seed_chars` | 300 / 200 / 3000 | truncation of judged text / question / seed body (code points) |
-| `budget_ms` | 20000 | over budget after round 1 ⇒ skip expansion, return the current ranking (`trace.cut`) |
+| `budget_ms` | 20000 | per-question wall-clock budget (ms or `infinity`): over budget after round 1 ⇒ skip expansion, return the current ranking (`trace.cut`). The paper preset defaults to `infinity`, the tool preset to 60000; any call may pass its own |
 | `final_pass` | `false` | re-judge round-1 candidates with round-2 evidence |
 | `per_doc` | `undefined` | at most this many hits per doc |
 | `on_stale` | `restart` | version changed mid-search: `restart` (run once more, at most once) / `abort` (return `{error, {stale, From, To}}`) |
@@ -146,7 +146,8 @@ The budget is sized for CPU judges (both host applications converged on these nu
 - It stops when there are no seeds, no bridge terms or no candidates; ties break by first-retrieval rank.
 - The criterion is the paper's wording (`bitcask_sag:paper_criterion(en)`, Chinese `zh`); requests also carry `criteria` (true / false
   descriptions), `context_note`, `round` and `context_ids`.
-- About 331 judgments per question — needs a GPU or remote judge; cap with `max_judgments`. `tool_defaults/0` = paper preset + one round,
+- About 331 judgments per question — needs a GPU or remote judge; cap with `max_judgments`. The wall-clock budget `budget_ms` defaults to
+  no limit (as in the paper; 60 s for the tool preset). `tool_defaults/0` = paper preset + one round,
   20 results (how the paper's agentic variant calls SAG2).
 - The new options (`hops` / `rescore` / `context_mode` / `final` / `final_new_cap` / `final_context` / `tie_break` / `max_judgments`) can also be
   switched on individually on top of the compact preset; any non-default value selects the multi-round engine. Details in
@@ -320,8 +321,12 @@ memory at startup) —
 **Scripts** (`scripts/`, not shipped; `rebar3 compile` first, run from the repository root):
 - `musique_eval.escript`: the paper's MuSiQue setting (HippoRAG's 1,000-question dev subset + 11,656 passages, one unit each; `--fetch`
   downloads to `~/.cache/bitcask-sag-eval`). Methods `bm25` (initial retrieval only) / `sag2`; judges `none` / `gold` (synthetic:
-  supporting passages 0.95, others 0.02 — checks the mechanics only) / `mod:M` (`M:judge()` supplies a real judge). Readings on
-  2026-12-02 (paper-style backend: `field_scoring => bm25f`, English-profile segmenter):
+  supporting passages 0.95, others 0.02 — checks the mechanics only) / `mod:M` (`M:judge()` supplies a real judge) / `s1` (a decision
+  model speaking the System One protocol — local Laya or a cloud decision model; the judge lives in
+  `test/bitcask_sag_systemone_judge.erl`, not shipped). Also `--budget-ms` (per-question wall-clock budget, no limit by default),
+  `--max-judgments` (judgement cap per question), `--s1-url` / `--s1-model` / `--s1-key-env` / `--s1-context` /
+  `--s1-context-chars` / `--s1-passage-chars` / `--s1-batch`. Readings on 2026-12-02 (paper-style backend:
+  `field_scoring => bm25f`, English-profile segmenter):
 
   | Method | R@1 | R@2 | R@5 | R@10 | AE@10 | Judgments / q |
   |---|---|---|---|---|---|---|

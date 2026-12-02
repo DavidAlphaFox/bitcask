@@ -3,6 +3,23 @@
 中文版见 [`CHANGELOG.md`](CHANGELOG.md)。
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [15.2.0] — 2026-12-02
+
+Only `bitcask_sag` changes (TASK M36). libbitcask stays at 15.0.0 (`810b9c2`); the `bitcask` core and `bitcask_cypher` are unchanged; all
+three applications have `vsn` 15.2.0. The on-disk format is unchanged. ⚠ Behaviour change: the `bitcask_sag` paper preset no longer has a
+time limit by default (pass `budget_ms` to set one).
+
+### Added
+
+- An evaluation-only System One judge for `bitcask_sag` (under `test/`, not shipped) and `--judge s1` in the MuSiQue script: requests follow
+  the Jev requests of the paper's reference implementation; works with local Laya or cloud decision models. Details in
+  `apps/bitcask_sag/CHANGELOG_EN.md`.
+
+### Changed
+
+- `bitcask_sag`: the paper preset's wall-clock budget `budget_ms` now defaults to no limit (`infinity`), the tool preset to 60000, the
+  compact preset unchanged (20000); still overridable per call. Details in `apps/bitcask_sag/CHANGELOG_EN.md`.
+
 ## [15.1.0] — 2026-12-02
 
 Only `bitcask_sag` changes (TASK M34, M35): its BM25 initial retrieval now matches the paper — field search defaults to BM25F and the

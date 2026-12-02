@@ -3,6 +3,21 @@
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。
 格式大致遵循 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [15.2.0] — 2026-12-02
+
+只动 `bitcask_sag`（TASK M36）。libbitcask 仍是 15.0.0（`810b9c2`），`bitcask` 核心与 `bitcask_cypher` 没有变化；三个应用的 `vsn` 都是 15.2.0。
+盘上格式不变。⚠ 行为变化：`bitcask_sag` 论文档缺省不再限时（要限时显式传 `budget_ms`）。
+
+### Added
+
+- `bitcask_sag` 评估用的 System One 打分器（`test/` 下，不进产物）与 MuSiQue 脚本的 `--judge s1`：请求照论文参考实现的 Jev 请求，本地 Laya 或云上决策模型都能接。
+  明细见 `apps/bitcask_sag/CHANGELOG.md`。
+
+### Changed
+
+- `bitcask_sag`：论文档的墙钟预算 `budget_ms` 缺省改为不限（`infinity`），工具档 60000，紧凑档不变（20000）；仍可每次调用覆盖。明细见
+  `apps/bitcask_sag/CHANGELOG.md`。
+
 ## [15.1.0] — 2026-12-02
 
 只动 `bitcask_sag`（TASK M34、M35）：BM25 初召与论文对齐——字段检索缺省改 BM25F、切词器加英文口径。libbitcask 仍是 15.0.0（`810b9c2`），

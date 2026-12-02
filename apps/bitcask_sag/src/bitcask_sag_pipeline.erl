@@ -21,6 +21,8 @@
 %%    （interleave 下扩展候选与池尾一条一条交替）。per_doc 给了 ⇒ 每个 doc 至多留几条。取前 k 条。
 %%
 %% === 预算 === 判定总数 ≤ judge1 + judge2（+ 复判 judge1）；墙钟 budget_ms 在 ② 之后超了 ⇒ 跳过扩展、交当前排序（trace cut）。
+%%   budget_ms 是调用参数（毫秒或 infinity），预设只给缺省：紧凑档 20000、论文档 infinity（论文没有时间预算，真打分器一问要几十秒
+%%   到几分钟，限时就只剩第一轮）、工具档 60000（给 Agent 当工具调用，要有上限）。
 %% === 降级 === 打分器挂了 / 回的不对 ⇒ 这一轮当没判；扩展挂了 ⇒ 交第一轮的排序（trace error）；⛔ 不让检索整个失败。
 %%   取消：调用方结束运行检索的进程即可（Erlang 没有线程打断；打分器若在别的进程里干活，宿主自己 link）。
 %% === 版本 === 每一轮前核对 bitcask_sag_corpus:version/1；变了 ⇒ on_stale restart（缺省，从头再跑一次，至多一次）/
@@ -72,11 +74,12 @@ paper_defaults() ->
                  hops => 2, rescore => pool, context_mode => paper, context => 10, context_chars => infinity,
                  final => paper, final_new_cap => 20, final_context => 10, tie_break => rrf_first_rank,
                  judge_chars => infinity, ctx_mode => sum, search_concurrency => 8, name_repair => true,
-                 criterion => paper_criterion(en), criteria => paper_criteria(en), context_note => paper_context_note(en)}).
+                 criterion => paper_criterion(en), criteria => paper_criteria(en), context_note => paper_context_note(en),
+                 budget_ms => infinity}).
 
 %% 论文 Agentic SAG2 调用 SAG2 的口径：论文档 + 一轮扩展、每次回 20 条。只是参数——Agent 本身不在本库。
 -spec tool_defaults() -> map().
-tool_defaults() -> maps:merge(paper_defaults(), #{hops => 1, k => 20}).
+tool_defaults() -> maps:merge(paper_defaults(), #{hops => 1, k => 20, budget_ms => 60000}).
 
 %% 论文的判据（附录 D；原句取自 SAG-Wiki oracle 夹具里的 Jev 请求）。
 -spec paper_criterion(en | zh) -> binary().
@@ -118,6 +121,10 @@ clip(S, N) ->
     end.
 
 elapsed_ms(T0) -> erlang:convert_time_unit(erlang:monotonic_time() - T0, native, millisecond).
+
+%% 墙钟预算：budget_ms = infinity ⇒ 不限。
+over_budget(_Elapsed, infinity) -> false;
+over_budget(Elapsed, Budget) -> Elapsed > Budget.
 
 default_text_of(U) ->
     iolist_to_binary(lists:join(<<"\n">>, [V || K <- [title, heading, body], V <- [maps:get(K, U, undefined)],
@@ -386,7 +393,7 @@ run_once(Corpus, Question, O) ->
     C1 = C0#{units => Units0},
     N1 = max(maps:get(judge1, O), min(maps:get(protect, O), length(Pool))),
     R1 = case judge_round(C1, [], lists:sublist(Pool, N1)) of undefined -> []; X1 -> X1 end,
-    Cut = elapsed_ms(T0) > maps:get(budget_ms, O),
+    Cut = over_budget(elapsed_ms(T0), maps:get(budget_ms, O)),
     Seeds = case Cut of true -> []; false -> seeds_of(O, R1, Pool) end,
     ok = stale_check(C1, V0),
     Seen = maps:from_list([{Id, true} || Id <- [maps:get(id, H) || H <- Pool] ++ maps:get(exclude, O)]),
@@ -578,7 +585,7 @@ rounds_loop(C, O, R, St0) ->
     ok = stale_check(C, V0),
     H = maps:get(hops, O),
     Final = R =:= H andalso maps:get(final, O) =:= paper,
-    case {elapsed_ms(TStart) > maps:get(budget_ms, O), budget_left(O, St0)} of
+    case {over_budget(elapsed_ms(TStart), maps:get(budget_ms, O)), budget_left(O, St0)} of
         {true, _} -> St0#rs{stop = budget, cut = R};
         {_, 0} -> St0#rs{stop = max_judgments};
         {false, Left} ->

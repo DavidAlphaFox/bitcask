@@ -17,7 +17,13 @@
 %%   --preset P        paper | tool | compact（缺省 paper）
 %%   --style S         paper（name_mode phrase、正文 df、BM25F 字段合分、英文口径切词：英文虚词短表 + 去重音 + 拉丁连写词）| compact（token、缺省 df、名字表 = 语料大写名字）
 %%   --judge J         none（不判分，退成检索序）| gold（合成打分器：支持段落 0.95、其余 0.02——只核机制，量的是上限）|
-%%                     mod:M（宿主模块 M:judge() -> 打分器 map，真打分器从这里接）（缺省 none）
+%%                     mod:M（宿主模块 M:judge() -> 打分器 map，真打分器从这里接）|
+%%                     s1（System One 协议的决策模型：本地 Laya 或云上的决策模型；test/bitcask_sag_systemone_judge.erl）（缺省 none）
+%%   --s1-url U        s1 的服务地址（缺省 http://127.0.0.1:4011）；--s1-model M（缺省不发）；--s1-key-env VAR（从环境变量取 Bearer 密钥）
+%%   --s1-context C    s1 的上下文条数：all（缺省，论文）| none | N；--s1-context-chars N / --s1-passage-chars N 截短（Laya 每题只看 1024 token）
+%%   --s1-batch N      s1 每个请求至多几个候选（缺省 16）
+%%   --max-judgments N 每问判定上限（缺省不限，论文约 331）
+%%   --budget-ms N     每问墙钟预算（缺省不限，同论文；预设自带的 20000 是给快打分器的，真打分器一问要几分钟）
 %%   --judge-concurrency N   mod: 打分器的批并发（with_concurrency，缺省 10，同论文）
 %%   --concurrency N   每词检索并发 search_concurrency（缺省取预设）
 %%   --ks L            截断点（缺省 1,2,5,10）
@@ -31,9 +37,13 @@
 main(Args) ->
     Root = repo_root(),
     [code:add_patha(D) || D <- filelib:wildcard(filename:join(Root, "_build/default/lib/*/ebin"))],
-    ok = load_eval(Root),
+    ok = load_eval(Root, "bitcask_sag_eval.erl"),
+    ok = load_eval(Root, "bitcask_sag_systemone_judge.erl"),
     O = parse(Args, #{data => filename:join(os:getenv("HOME"), ".cache/bitcask-sag-eval"), n => undefined,
                       methods => [bm25, sag2], preset => paper, style => paper, judge => none, judge_concurrency => 10,
+                      s1_url => <<"http://127.0.0.1:4011">>, s1_model => undefined, s1_key_env => undefined, s1_context => all,
+                      s1_context_chars => infinity, s1_passage_chars => infinity, s1_batch => 16, max_judgments => infinity,
+                      budget_ms => 1 bsl 40,
                       concurrency => undefined, ks => [1, 2, 5, 10], dir => undefined, keep => false, fetch => false,
                       out => undefined}),
     {ok, _} = application:ensure_all_started(bitcask_sag),
@@ -67,8 +77,8 @@ main(Args) ->
     end.
 
 %% 评估模块在 test/ 下（不进产物）：启动时编进内存。
-load_eval(Root) ->
-    Src = filename:join([Root, "apps", "bitcask_sag", "test", "bitcask_sag_eval.erl"]),
+load_eval(Root, File) ->
+    Src = filename:join([Root, "apps", "bitcask_sag", "test", File]),
     {ok, Mod, Bin} = compile:file(Src, [binary, report_errors]),
     {module, Mod} = code:load_binary(Mod, Src, Bin),
     ok.
@@ -83,7 +93,18 @@ parse(["--methods", V | R], O) -> parse(R, O#{methods => [list_to_atom(M) || M <
 parse(["--preset", V | R], O) -> parse(R, O#{preset => list_to_atom(V)});
 parse(["--style", V | R], O) -> parse(R, O#{style => list_to_atom(V)});
 parse(["--judge", "mod:" ++ M | R], O) -> parse(R, O#{judge => {mod, list_to_atom(M)}});
-parse(["--judge", V | R], O) -> parse(R, O#{judge => list_to_atom(V)});
+parse(["--s1-url", V | R], O) -> parse(R, O#{s1_url => list_to_binary(V)});
+parse(["--s1-model", V | R], O) -> parse(R, O#{s1_model => list_to_binary(V)});
+parse(["--s1-key-env", V | R], O) -> parse(R, O#{s1_key_env => V});
+parse(["--s1-context", "all" | R], O) -> parse(R, O#{s1_context => all});
+parse(["--s1-context", "none" | R], O) -> parse(R, O#{s1_context => none});
+parse(["--s1-context", V | R], O) -> parse(R, O#{s1_context => list_to_integer(V)});
+parse(["--s1-context-chars", V | R], O) -> parse(R, O#{s1_context_chars => list_to_integer(V)});
+parse(["--s1-passage-chars", V | R], O) -> parse(R, O#{s1_passage_chars => list_to_integer(V)});
+parse(["--s1-batch", V | R], O) -> parse(R, O#{s1_batch => list_to_integer(V)});
+parse(["--max-judgments", V | R], O) -> parse(R, O#{max_judgments => list_to_integer(V)});
+parse(["--budget-ms", V | R], O) -> parse(R, O#{budget_ms => list_to_integer(V)});
+parse(["--judge", V | R], O) -> parse(R, O#{judge => list_to_atom(V)});  %% none | gold | s1
 parse(["--judge-concurrency", V | R], O) -> parse(R, O#{judge_concurrency => list_to_integer(V)});
 parse(["--concurrency", V | R], O) -> parse(R, O#{concurrency => list_to_integer(V)});
 parse(["--ks", V | R], O) -> parse(R, O#{ks => [list_to_integer(K) || K <- string:split(V, ",", all)]});
@@ -94,6 +115,7 @@ parse(["--fetch" | R], O) -> parse(R, O#{fetch => true});
 parse([Bad | _], _) -> io:format(standard_error, "不认得的参数：~s（见脚本头注释）~n", [Bad]), halt(2).
 
 judge_name({mod, M}) -> "mod:" ++ atom_to_list(M);
+judge_name(s1) -> "s1";
 judge_name(A) -> atom_to_list(A).
 
 %% ---- 数据 ----
@@ -180,9 +202,18 @@ method(sag2, C, Seg, O) ->
                tool -> bitcask_sag:tool_defaults();
                compact -> bitcask_sag:compact_defaults()
            end,
-    Base2 = case maps:get(concurrency, O) of undefined -> Base; N -> Base#{search_concurrency => N} end,
+    Base1 = case maps:get(concurrency, O) of undefined -> Base; N -> Base#{search_concurrency => N} end,
+    Base2 = Base1#{max_judgments => maps:get(max_judgments, O), budget_ms => maps:get(budget_ms, O)},
     Fixed = case maps:get(judge, O) of
                 {mod, M} -> bitcask_sag_judge:with_concurrency(M:judge(), maps:get(judge_concurrency, O));
+                s1 ->
+                    Key = case maps:get(s1_key_env, O) of undefined -> undefined; Var -> list_to_binary(os:getenv(Var, "")) end,
+                    J = bitcask_sag_systemone_judge:judge(#{url => maps:get(s1_url, O), model => maps:get(s1_model, O), api_key => Key,
+                                                            corpus => C, context => maps:get(s1_context, O),
+                                                            context_chars => maps:get(s1_context_chars, O),
+                                                            passage_chars => maps:get(s1_passage_chars, O)}),
+                    bitcask_sag_judge:with_batching(J, #{max_batch => maps:get(s1_batch, O), max_tokens => 1 bsl 30,
+                                                         concurrency => maps:get(judge_concurrency, O)});
                 _ -> undefined
             end,
     TextOf = fun(U) -> <<(maps:get(id, U))/binary, "\n", (unit_text(U))/binary>> end,
@@ -190,7 +221,8 @@ method(sag2, C, Seg, O) ->
             {Judge, Opts} = case maps:get(judge, O) of
                                 none -> {undefined, #{}};
                                 gold -> {gold_judge(Case), #{text_of => TextOf}};
-                                {mod, _} -> {Fixed, #{}}
+                                {mod, _} -> {Fixed, #{}};
+                                s1 -> {Fixed, #{}}
                             end,
             {ok, R} = bitcask_sag:run(C, Q, maps:merge(Base2, Opts#{segmenter => Seg, judge => Judge})),
             T = maps:get(trace, R),

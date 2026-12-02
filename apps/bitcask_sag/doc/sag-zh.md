@@ -108,7 +108,7 @@ error（扩展挂了的原因）, restarts, ms, version}`。
 | `expand` | `structure` | `structure`（图通道整条在前，桥接词补满）/ `interleave`（与桥接词按名次轮转）/ `terms_only` |
 | `context` / `context_chars` | 3 / 60 | 第二轮带几条已接受的证据、每条截几个字 |
 | `judge_chars` / `question_chars` / `seed_chars` | 300 / 200 / 3000 | 送判文字 / 问题 / 种子正文的截断长度（码点） |
-| `budget_ms` | 20000 | 第一轮之后超时 ⇒ 跳过扩展、交当前排序（`trace.cut`） |
+| `budget_ms` | 20000 | 每问墙钟预算（毫秒或 `infinity`）：第一轮之后超时 ⇒ 跳过扩展、交当前排序（`trace.cut`）。论文档缺省 `infinity`、工具档 60000；每次调用都可传 |
 | `final_pass` | `false` | 复判：第一轮判过的带着第二轮的证据再判一次 |
 | `per_doc` | `undefined` | 每个 doc 至多留几条 |
 | `on_stale` | `restart` | 检索中途版本号变了：`restart`（从头再跑一次，至多一次）/ `abort`（回 `{error, {stale, From, To}}`） |
@@ -136,7 +136,7 @@ error（扩展挂了的原因）, restarts, ms, version}`。
 - 第 H 轮就是最终轮：只接纳 ≤ 20 个没判过的新段落，用上一轮排名补满，上下文 = 上一轮前 10 条并附暂定分（请求里的 `prior_scores`）。
 - 种子 / 桥接词 / 候选任一为空就停；同分按首次被检索到的名次排。
 - 判据用论文原句（`bitcask_sag:paper_criterion(en)`，中文 `zh`），请求里另有 `criteria`（true / false 描述）、`context_note`、`round`、`context_ids`。
-- 每问约 331 次判定，要 GPU 或远程打分器；可用 `max_judgments` 封顶。`tool_defaults/0` = 论文档 + 一轮、返回 20 条（论文 Agentic 调用 SAG2 的口径）。
+- 每问约 331 次判定，要 GPU 或远程打分器；可用 `max_judgments` 封顶。墙钟预算 `budget_ms` 缺省不限（同论文；工具档 60 秒）。`tool_defaults/0` = 论文档 + 一轮、返回 20 条（论文 Agentic 调用 SAG2 的口径）。
 - 新参数（`hops` / `rescore` / `context_mode` / `final` / `final_new_cap` / `final_context` / `tie_break` / `max_judgments`）也能在紧凑档上单独打开；
   任一取非缺省值就走多轮引擎。语义细节见 [`sag2-paper-design-zh.md`](sag2-paper-design-zh.md) §3。
 - `search_concurrency`（论文档 8，紧凑档 1）：每个桥接词一条检索，并发跑，结果与顺序跑相同。
@@ -283,7 +283,10 @@ error（扩展挂了的原因）, restarts, ms, version}`。
 **脚本**（`scripts/`，不进产物；先 `rebar3 compile`，在仓库根跑）：
 - `musique_eval.escript`：论文的 MuSiQue 设置（HippoRAG 的 1000 题开发子集 + 11,656 段，每段一个单元；`--fetch` 下载到
   `~/.cache/bitcask-sag-eval`）。方法 `bm25`（只用初召）/ `sag2`；打分器 `none` / `gold`（合成：支持段落 0.95、其余 0.02，只核机制）/
-  `mod:M`（`M:judge()` 给真打分器）。2026-12-02 在 .13 的读数（论文口径后端：`field_scoring => bm25f`、英文口径切词）：
+  `mod:M`（`M:judge()` 给真打分器）/ `s1`（System One 协议的决策模型：本地 Laya 或云上的决策模型；打分器在
+  `test/bitcask_sag_systemone_judge.erl`，不进产物）。另有 `--budget-ms`（每问墙钟预算，缺省不限）、`--max-judgments`
+  （每问判定上限）、`--s1-url` / `--s1-model` / `--s1-key-env` / `--s1-context` / `--s1-context-chars` / `--s1-passage-chars` /
+  `--s1-batch`。2026-12-02 在 .13 的读数（论文口径后端：`field_scoring => bm25f`、英文口径切词）：
 
   | 方法 | R@1 | R@2 | R@5 | R@10 | AE@10 | 判定 / 问 |
   |---|---|---|---|---|---|---|

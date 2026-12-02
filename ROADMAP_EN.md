@@ -6,6 +6,16 @@ Legend: ✅ committed (will do) · ⚠️ candidate (gated by measurement).
 
 ---
 
+## 15.2.0 shipped
+
+### bitcask_sag: paper preset with a real judge ✅
+
+The paper preset's wall-clock budget `budget_ms` now defaults to no limit (tool preset 60 s, compact preset still 20 s, overridable per
+call) — a real judge takes tens of seconds to minutes per question, and the old 20 s cut the paper preset off after round 1. Adds an
+evaluation-only System One judge (under `test/`, not shipped; requests match the paper's recorded Jev requests, works with local Laya or
+cloud decision models) and `--judge s1` in the MuSiQue script. Local Laya (about 350M parameters, 1024 tokens per question) proved
+unsuitable as the paper's judge in practice; a cloud decision model is still to be connected. Details in TASK.md M36.
+
 ## 15.1.0 shipped
 
 ### bitcask_sag: BM25 initial retrieval matches the paper ✅

@@ -693,6 +693,21 @@ submodule 升至 v3.0.0（三套版本号统一，`SOVERSION` 1 → 3）；本�
 
 ---
 
+## M36 — bitcask_sag 论文档墙钟预算缺省不限 + 评估用 System One 打分器（15.2.0）
+
+> 接真打分器（本地 Laya，System One 协议）跑 MuSiQue 时发现：论文档继承紧凑档的 `budget_ms => 20000`，真打分器第一轮 100 次判定就要 30 秒左右，
+> 每问都在第一轮后被截断（`trace.cut`），论文档实际只剩「BM25 + 判一轮重排」。论文没有时间预算。
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| **M36-1** | `paper_defaults/0` 加 `budget_ms => infinity`、`tool_defaults/0` 加 `budget_ms => 60000`（用户定）；紧凑档仍 20000。流水线两处预算比较改用 `over_budget/2`（认 `infinity`）。`budget_ms` 照旧是调用参数。 | ✅ |
+| **M36-2** | 测试：`presets_test` 断言三档缺省；`budget_infinity_runs_all_rounds_test`（慢打分器下论文档跑完全部轮次；显式 `budget_ms => 10` 第一轮后截断）。 | ✅ |
+| **M36-3** | 文档：`doc/sag-{zh,en}.md` 选项表与 §4.1、CHANGELOG（根与 bitcask_sag，中英）`[Unreleased]`。 | ✅ |
+| **M36-4** | 评估用 System One 打分器 `apps/bitcask_sag/test/bitcask_sag_systemone_judge.erl`（不进产物）：请求字段与键序照 oracle 夹具的 Jev 请求（`systemone_request_matches_reference_test`；键序有意义——Laya 按收到的 JSON 键序拼提示，OTP `json:encode` 的排序键序让判断明显变差）；`musique_eval.escript` 加 `--judge s1` / `--s1-*` / `--budget-ms` / `--max-judgments`。本地 Laya 实测（每题 1024 token、不复用前缀；带论文的 10 条上下文就把候选截掉；不带上下文 3 题 SAG2 R@10 44 < BM25 72，每问约 160 s）不适合当论文打分器，用户定暂停，下一步待接云上决策模型。 | ✅ |
+| **M36-5** | 发版记录（2026-12-02 用户定版本 **15.2.0**）：`vsn` 15.1.0 → 15.2.0（三个应用同版）；CHANGELOG（根、`bitcask_sag`、`bitcask_cypher`，中英）`[Unreleased]` → `[15.2.0] — 2026-12-02`（`bitcask_cypher` 记「没有变化」）；README（中：依赖示例 tag；英：路线图索引、版本列表）；ROADMAP（中英）「15.2.0 落地」。 | ✅ |
+
+---
+
 ## M35 — bitcask_sag 英文口径切词（BM25 初召与论文对齐；15.1.0）
 
 > MuSiQue 上 BM25F 初召 R@10 52.83，比论文（FTS5）54.50 低 1.7。逐项实测（同一后端、只换切词）：jieba 精确 / 搜索模式、拉丁拆分 / 连写都在
