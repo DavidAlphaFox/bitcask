@@ -21,15 +21,22 @@ The repository is a rebar3 umbrella project:
 
 | Directory | Contents |
 |---|---|
-| `apps/bitcask/` | the core: Erlang facade (`src/`, `include/`, `test/`), C++23 NIF (`cpp/`, `CMakeLists.txt`, `cmake/`), submodules (`third_party/libbitcask`, `third_party/llama.cpp`), `priv/`, `scripts/`, `examples/` |
+| `apps/bitcask/` | the core: Erlang facade (`src/`, `include/`, `test/`), C++23 NIF (`cpp/`, `CMakeLists.txt`, `cmake/`), submodule (`third_party/libbitcask`), `priv/`, `scripts/`, `examples/` |
 | `apps/bitcask_cypher/` | the graph query language (openCypher), using only the core's public API (see its `README.md`) |
 | `apps/bitcask_sag/` | the SAG retrieval family (judge-driven multi-hop retrieval + graph expansion): capabilities only, no models; uses only the core's public API (see its `README.md`) |
+| `apps/bitcask_vector/` | vector generation: embedding providers (OpenAI / Anthropic-compatible HTTP, local llama.cpp), embedder processes and pools, the local embedding NIF and its llama.cpp submodule (see its `README.md`) |
 | `doc/`, `README*`, `CHANGELOG*`, `TASK.md`, `ROADMAP*` | project documentation |
 
 Depending on the core from another rebar3 project (`git_subdir` needs rebar3 3.14+):
 
 ```erlang
 {deps, [{bitcask, {git_subdir, "https://github.com/DavidAlphaFox/bitcask.git", {tag, "<version>"}, "apps/bitcask"}}]}.
+```
+
+For the embedding providers (openai / anthropic / local llama; split out of the core in 16.0.0) add the vector-generation application too:
+
+```erlang
+{bitcask_vector, {git_subdir, "https://github.com/DavidAlphaFox/bitcask.git", {tag, "<version>"}, "apps/bitcask_vector"}}
 ```
 
 rebar3 clones the whole repository and runs the build hooks in `apps/bitcask` (submodule init, CMake for the NIF, with the build
@@ -52,15 +59,18 @@ development package** (since 6.3: Debian/Ubuntu `libicu-dev`, Fedora
 only when missing does the build fall back to the vendored `third_party/icu`
 (380 MB, deliberately skipped by `--recursive`).
 
-Optional local embedding backend (llama.cpp), **off by default**:
+Vector generation (embedding providers, embedder processes / pools, local
+llama.cpp) lives in the separate application `apps/bitcask_vector/`; the core does
+not depend on it — add it as a dependency when you use `{embedder, {openai, _}}` and
+friends. Its optional local embedding backend (llama.cpp) is **off by default**:
 
 ```sh
-BITCASK_WITH_LLAMA=1 rebar3 compile   # + apps/bitcask/priv/bitcask_llama.so and the vendored ggml/llama libs
+BITCASK_WITH_LLAMA=1 rebar3 compile   # + apps/bitcask_vector/priv/bitcask_llama.so and the vendored ggml/llama libs
 ```
 
-Leaving it off keeps the build byte-for-byte as it was before that backend
-existed: no submodule fetch, no CMake flag, no extra target. See
-[doc/local-embedding-en.md](doc/local-embedding-en.md).
+Leaving it off means no submodule fetch, no CMake run, no extra target. The
+llama.cpp submodule is `apps/bitcask_vector/third_party/llama.cpp` (tag `v1.1.1`). See
+[apps/bitcask_vector/doc/local-embedding-en.md](apps/bitcask_vector/doc/local-embedding-en.md).
 
 ### CMake (C++ tests + benchmarks)
 
@@ -320,29 +330,33 @@ ok
 > wants concurrency — just write `{embedder, {openai, Cfg}}`, **no process to
 > configure**. The built-in tier (the local model below) is stateful and must be
 > serialized, so it runs in a `bitcask_embedder_server` process: configure
-> `{embedder, #{name, provider, config}}` in the application env, `bitcask_sup`
+> `{embedder, #{name, provider, config}}` in the `bitcask_vector` application env, `bitcask_vector_sup`
 > starts it, and casks refer to it as `{embedder, my_embedder}`. **All casks share
 > one copy of the weights** and the lifecycle follows the process (`terminate/2`
 > releases it — `bitcask:close/1` does **not**).
 > ⚠️ If it is configured but fails to start (bad GGUF path, pooling resolving to
-> NONE, …) the **whole bitcask application fails to start**, on purpose: silently
+> NONE, …) the **whole bitcask_vector application fails to start**, on purpose: silently
 > degrading to "no embeddings" is far more dangerous than dying, since you would
 > only notice once the search results are wrong and the store is already dirty.
-> `bitcask:open/2` surfaces this as `{error, {bitcask_app_start_failed, _}}`.
+> `bitcask:open(Dir, [{embedder, my_embedder}])` surfaces this as
+> `{error, {bitcask_vector_app_start_failed, _}}`.
+> All provider / process modules live in `bitcask_vector`; without it in your deps,
+> `{embedder, {openai, _}}` / `{embedder, Name}` fail at open with
+> `{error, {provider_unavailable, Provider, Module}}`. `{custom, Mod}` needs nothing extra.
 > Logic shared by both tiers (input truncation, dimension validation, MRL) lives in
 > `bitcask_embedder_util`.
 
 > **Local embedding (optional, not built by default)**: `{custom,
 > bitcask_embedder_llama}` computes embeddings in-process via llama.cpp, with no
 > HTTP endpoint. Enable with `BITCASK_WITH_LLAMA=1 rebar3 compile`; it produces a
-> **second, independent NIF** (`apps/bitcask/priv/bitcask_llama.so` plus a set of vendored
+> **second, independent NIF** (`apps/bitcask_vector/priv/bitcask_llama.so` plus a set of vendored
 > ggml/llama shared libraries) and leaves the core `bitcask_cpp.so` untouched.
 > ⚠️ This is **a different tier, not a replacement** for the HTTP endpoint: what
 > runs on CPU is the 0.6B/1024-dim class, so switching tiers changes the stored
 > dimension and means a full index rebuild — and ggml's `abort()` takes the whole
 > node down with it. Trade-offs, measured numbers (35 ms per query; oversubscribing
 > `n_threads` costs 20×) and troubleshooting are in
-> [doc/local-embedding-en.md](doc/local-embedding-en.md).
+> [doc/local-embedding-en.md](apps/bitcask_vector/doc/local-embedding-en.md).
 
 > **GPU (NVIDIA CUDA / Vulkan)**: **build time probes the SDK, run time probes the
 > GPU** — different machines, so they are done separately. Both build switches
@@ -358,7 +372,7 @@ ok
 > without a toolkit. The CUDA runtime (cudart/cublas/cublasLt) is flattened into
 > `apps/bitcask/priv/` by default — size is not a constraint, and it removes the whole "target
 > is missing libcublas → ggml silently skips the backend → degrades to CPU" class
-> of failure. Run `apps/bitcask/scripts/detect-llama-backends.sh` first to probe the
+> of failure. Run `apps/bitcask_vector/scripts/detect-llama-backends.sh` first to probe the
 > environment and verify what the runtime actually enumerates (`--build` asks about
 > the SDK, `--runtime` about the GPU; the two halves can run on different machines).
 > The build-time answer is baked into the .so, and `bitcask_llama_nifs:gpu_status()`
@@ -411,7 +425,7 @@ ok
 |------|----------------|
 | `doc/api-en.md` / `doc/api-zh.md` | **API reference**: capabilities, parameter meaning & constraints, return values (EN/中) |
 | `doc/USAGE.md` | Tutorial: opening, merging, configuring, searching |
-| `doc/local-embedding-en.md` / `doc/local-embedding-zh.md` | **Local embedding backend** (llama.cpp NIF): build, embedder process, the three silent-failure sources, measured numbers (EN/中) |
+| `apps/bitcask_vector/doc/local-embedding-en.md` / `-zh.md` | **Local embedding backend** (llama.cpp NIF): build, embedder process, the three silent-failure sources, measured numbers (EN/中) |
 | `doc/format-zh.md` | 磁盘格式字节级规范（带类型记录、DocValue、提示文件、锁；字节序统一小端） |
 | `doc/migrate-le.md` / `doc/migrate-le-en.md` | **Migration tool** `migrate_le`: offline-migrate an old big-endian (v1) dir to little-endian (v2) (中/EN) |
 | `doc/cpp-arch.md` | C++ 模块布局、锁策略、构建入口 |
@@ -430,7 +444,7 @@ ok
 | `doc/keydir-sharding-design-zh.md` | KeyDir 分片并发 + 屏障 v2 写者闸门 |
 | `doc/unified-architecture-plan-zh.md` | 统一架构计划（已实施） |
 | `doc/libcask-extraction-zh.md` | **libcask standalone extraction feasibility** (2.2.0 plan) |
-| `ROADMAP_EN.md` / `ROADMAP.md` | **Roadmap**: 15.2.0 / 15.1.0 / 15.0.0 / 13.2.0 / 13.1.2 / 13.1.1 / 13.1.0 / 12.1.0 / 12.0.3 / 12.0.2 / 12.0.1 / 12.0.0 / 11.0.0 / 10.0.0 / 9.0.0 / 8.0.0 / 7.0.3 / 7.0.2 / 7.0.1 / 7.0.0 / 6.9.1 / 6.9.0 / 6.8.1 / 6.8.0 / 6.7.3 / 6.7.2 / 6.7.1 / 6.7.0 / 6.6.0 / 6.5.1 / 6.5.0 / 6.4.0 / 6.3.2 / 6.3.1 / 6.2.2 / 6.2.1 / 6.1.0 / 6.0.0 / 5.1.0 / 5.0.0 / 4.0.0 / 3.1.0 / 3.0.0 shipped + 2.1.1 shipped (P5–P15) + 2.2.0 plan (libcask extraction / V7+ vector optimization) (EN/中) |
+| `ROADMAP_EN.md` / `ROADMAP.md` | **Roadmap**: 16.0.0 / 15.2.0 / 15.1.0 / 15.0.0 / 13.2.0 / 13.1.2 / 13.1.1 / 13.1.0 / 12.1.0 / 12.0.3 / 12.0.2 / 12.0.1 / 12.0.0 / 11.0.0 / 10.0.0 / 9.0.0 / 8.0.0 / 7.0.3 / 7.0.2 / 7.0.1 / 7.0.0 / 6.9.1 / 6.9.0 / 6.8.1 / 6.8.0 / 6.7.3 / 6.7.2 / 6.7.1 / 6.7.0 / 6.6.0 / 6.5.1 / 6.5.0 / 6.4.0 / 6.3.2 / 6.3.1 / 6.2.2 / 6.2.1 / 6.1.0 / 6.0.0 / 5.1.0 / 5.0.0 / 4.0.0 / 3.1.0 / 3.0.0 shipped + 2.1.1 shipped (P5–P15) + 2.2.0 plan (libcask extraction / V7+ vector optimization) (EN/中) |
 | `TASK.md` | Detailed task breakdown & history |
 
 ## Project status
@@ -449,7 +463,8 @@ ok
 - **3.1.0** (2026-07-01) — libbitcask v3.1.0 upgrade (ABI unbroken): `{max_read_handles, unlimited}` / `{auto_compact_dead_ratio, R}` options, `closed` error atom; ships with default read-handle cap (auto-derived from `RLIMIT_NOFILE`), `bitcask.meta` v3 with CRC32, field.schema FSCH v1 header + CRC
 - **4.0.0** (2026-07-13) — libbitcask v4.0.0 upgrade (ABI break, `SOVERSION` 3→4, source-compatible): `{vector_engine, hnsw|ivfrq|diskann}` vector dual-engine + tuning options, `{auto_checkpoint_min_docs, N}` bounded crash-recovery replay; ships with IVF-RaBitQ-lite engine, DiskANN engine (experimental), AVX2 int8 kernels, HNSW `.qc8` codeword mmap; `apps/bitcask/examples/` Wikipedia search-database example
 - **4.1.0** (2026-07-15) — libbitcask v4.1.0 upgrade (ABI unbroken, `SOVERSION` stays 4, on-disk format unchanged): **no API change** for Erlang callers — just rebuild; ships with the Phase 5/6 deep audit — fixes a process-wide permanent hang on the `close/1` teardown path (`IndexPool` count leak + unbounded `flush` in `unregister_lib`), adds `fdatasync` before `rename` to hnsw's three atomic writes (previously a crash left a truncated file), closes `RowChunks`/`MmapSegment` resource leaks; `file_util` consolidation converges fsync discipline from 4 variants to 1
-- **15.2.0** (2026-12-02, current) — `bitcask_sag` only: the paper preset's wall-clock budget `budget_ms` now defaults to no limit (the tool preset to 60 s, the compact preset unchanged at 20 s; still overridable per call), so a real judge — tens of seconds to minutes per question — no longer cuts the paper preset off after round 1. Adds an evaluation-only System One judge (`test/`, not shipped; requests match the paper's recorded Jev requests, works with local Laya or cloud decision models) and `--judge s1` in the MuSiQue script. libbitcask stays at 15.0.0; the core and `bitcask_cypher` are unchanged; on-disk format unchanged
+- **16.0.0** (2026-12-14, current) — **vector generation split out** into the new application `bitcask_vector` (`apps/bitcask_vector/`): the embedding providers (openai / anthropic HTTP, local llama), embedder processes and pools, the local embedding NIF and the llama.cpp submodule move there (module names unchanged); the core keeps only the embedder contract `bitcask_embedder`, and the `{embedder, _}` option of `bitcask:open/2` is unchanged (`openai` / `anthropic` / process references are resolved by module name at run time; without `bitcask_vector` in your deps you get `{error, {provider_unavailable, Provider, Module}}`). The application env `{embedder, Spec}` moves under `bitcask_vector` (the old `{bitcask, [{embedder, _}]}` is still read). llama.cpp v1.0.0 → **v1.1.1** (the NIF uses `llama_batch_ext` + `llama_process`). Vector storage and search stay in the core. libbitcask stays at 15.0.0 (already the latest upstream); on-disk format unchanged
+- **15.2.0** (2026-12-02) — `bitcask_sag` only: the paper preset's wall-clock budget `budget_ms` now defaults to no limit (the tool preset to 60 s, the compact preset unchanged at 20 s; still overridable per call), so a real judge — tens of seconds to minutes per question — no longer cuts the paper preset off after round 1. Adds an evaluation-only System One judge (`test/`, not shipped; requests match the paper's recorded Jev requests, works with local Laya or cloud decision models) and `--judge s1` in the MuSiQue script. libbitcask stays at 15.0.0; the core and `bitcask_cypher` are unchanged; on-disk format unchanged
 - **15.1.0** (2026-12-02) — `bitcask_sag` only: its BM25 initial retrieval now matches the paper. The bitcask backend's `field_scoring` defaults to `bm25f` (BM25F field scoring via `bitcask:search_fields_bm25f`; pass `field_scoring => per_field` for the 15.0.0 ranking), and the segmenter gains an English profile (`stop_words => english`, `fold => true`, close to SQLite FTS5 unicode61) — on MuSiQue the BM25 R@10 goes from 52.83 to 55.20 (paper 54.50). libbitcask stays at 15.0.0; the core and `bitcask_cypher` are unchanged; on-disk format unchanged, existing directories open as is
 - **15.0.0** (2026-12-02) — libbitcask 13.1.2 → **15.0.0** upgrade (across upstream 13.2.0 / 14.0.0 / 15.0.0; the 14.0.0 / 15.0.0 C++ ABI breaks, `SOVERSION` 14 / 15, do not matter here since libbitcask is built from source; the C API only gains symbols, the on-disk format is unchanged and existing directories open as is). Adds `bitcask:analyze/2,3` (tokenize with the store's own analyzer, with offsets; the `query` side adds synonym expansion), `bitcask:term_stats/2,3` (N / Σdl / df, bit-for-bit what BM25 uses), `bitcask:search_fields_bm25f/3,4,5` (BM25F multi-field search: field term frequencies are combined first and each term saturates once, so boosting a short field such as a title is no longer amplified), `bitcask:search_bool/2,3,4` (boolean search) and `bitcask:checkpoint/1` (manual checkpoint), and the new application **`bitcask_sag`** (judge-driven multi-hop retrieval SAG2 + graph lanes, capabilities only — the host passes in its own judge; the paper-aligned multi-round preset, paper-style terms and names, and R@k / AE@k evaluation scripts are included; see `apps/bitcask_sag/doc/sag-en.md`). Upstream fixes: boolean / phrase / near / fuzzy / wildcard search no longer rank wrongly after fresh writes (they used per-segment statistics before a seal; reported from here), and the query cache is invalidated when statistics are rebased. `range` batches use the new zero-allocation range batch view. The planned 13.3.0 and 14.0.0 were never shipped; their changes are in 15.0.0. The NIF gained entry points and must be rebuilt
 - **13.2.0** (2026-11-25) — **Graph layout 2**: each edge group becomes a B+ tree over the KV store (entry-count chunk caps and an externalized directory in family `d`), so high-degree edge writes no longer rewrite a degree-sized directory: 22 KiB → 4.1 KiB per edge at 300k degree, 56 KiB → 4.3 KiB at 3M, about twice as fast to add an edge; first-N and degree reads are faster. Adds `{adj_layout, 1 | 2}`, layout-2 tuning options, `graphdb:upgrade_layout/2`, and deeper `check_invariants/1` checks. ⚠️ New stores default to layout 2 (`g` version 2); older releases cannot open them (`{error, {graph_layout, 2}}`) — create with `{adj_layout, 1}` when older programs must open the store. libbitcask, the KV on-disk format and the C / C++ ABI are unchanged. Also validates graph options before `bitcask:open` so invalid options no longer leak the handle or lock
@@ -486,7 +501,7 @@ ok
 - **6.2.1** (2026-08-14) — libbitcask 6.1.0 → **6.2.1** upgrade (spanning upstream 6.2.0 and 6.2.1; zero changes to the C API and public C++ headers, `SOVERSION` stays 6, on-disk format untouched, no migration): **no API change** for Erlang callers — just rebuild. Ships with upstream's Windows port (native MSVC x64) and its I/O robustness work — **torn-tail coverage** (the write offset is anchored to the last complete record, so a half-written record at the tail is no longer treated as valid data after a crash or power loss), every raw POSIX call moved behind the `bitcask::io` seam, and SIMD dispatch moved to runtime CPU detection (moving a binary between machines no longer SIGILLs). Build side: with upstream's paths switched to `PROJECT_SOURCE_DIR`, this repo's `third_party/*` symlink workaround is deleted. ⚠️ The one externally visible behaviour change is a second line in `bitcask.write.lock` (a process instance token, always `0` on POSIX); both parsers read only the first line, so old and new lock files stay compatible in both directions
 - **6.1.0** (2026-08-06) — libbitcask 6.0.0 → **6.1.0** upgrade (MINOR, purely additive: the new enumerator is appended at the end, ABI intact, `SOVERSION` stays 6, no on-disk format change and no migration): `range`'s "index unavailable" is split into two error codes by cause — `{error, no_index}` (the index was never built for this handle: a read-only / `merge_only` open of a directory with no OKI; reopen read-write and it builds) and the new `{error, index_rebuild_failed}` (a writable open attempted a rebuild and it failed — an IO/environment problem). ⚠️ The latter means **the data is there and only the index is missing** — worth alerting on rather than treating as an empty database
 - **6.0.0** (2026-08-06) — libbitcask v5.0.0 → **6.0.0** upgrade (spanning upstream 5.1.0 and 6.0.0; ABI break, `SOVERSION` 5→6, but this repo depends on it at source level so a rebuild suffices): three new API surfaces — `range/2,3` + `range_fold/5` ordered range queries (O(range); upstream measured 15×), `put_batch_atomic/2` crash-atomic batches, `txn_commit/2,3` multi-key transactions; new `{keydir_cache_entries, N}` option (disk-resident keydir Level B; upstream measured -90% resident memory at 100M keys); `open/2` errors now carry detail (`{error, {io_error \| invalid_option, Msg}}`). ⚠️ **Existing directories must be migrated offline first**: upstream 5.1.0's hint-ord flag day moves `bitcask.meta` v4 → v5, so directories written by the 5.x line are cleanly refused — migrate non-destructively with `bitcask_migrate hintord <src> <dst>` (zero changes to data bytes)
-- **5.1.0** (2026-08-06) — Local embedding backend (llama.cpp / ggml, **not built by default**) plus a standalone embedder process. **No libbitcask upgrade**, no ABI or on-disk format change, and with the backend off the output is byte-for-byte 5.0.0's: a second independent NIF `apps/bitcask/priv/bitcask_llama.so` (enable with `BITCASK_WITH_LLAMA=1`), `bitcask_embedder_server` so all casks share one copy of the weights with the lifecycle tied to the process, CUDA support (`BITCASK_LLAMA_CUDA=AUTO|ON|OFF`) with build-time/run-time split diagnostics (`build_info/0` / `backend_info/0` / `gpu_status/0`) and the `apps/bitcask/scripts/detect-llama-backends.sh` probe; ⚠️ `bitcask:open/2` no longer swallows an `application:start` failure (returns `{error, {bitcask_app_start_failed, _}}` — a deliberate behaviour change)
+- **5.1.0** (2026-08-06) — Local embedding backend (llama.cpp / ggml, **not built by default**) plus a standalone embedder process. **No libbitcask upgrade**, no ABI or on-disk format change, and with the backend off the output is byte-for-byte 5.0.0's: a second independent NIF `apps/bitcask/priv/bitcask_llama.so` (enable with `BITCASK_WITH_LLAMA=1`), `bitcask_embedder_server` so all casks share one copy of the weights with the lifecycle tied to the process, CUDA support (`BITCASK_LLAMA_CUDA=AUTO|ON|OFF`) with build-time/run-time split diagnostics (`build_info/0` / `backend_info/0` / `gpu_status/0`) and the `apps/bitcask_vector/scripts/detect-llama-backends.sh` probe; ⚠️ `bitcask:open/2` no longer swallows an `application:start` failure (returns `{error, {bitcask_app_start_failed, _}}` — a deliberate behaviour change)
 - **5.0.0** (2026-07-17) — libbitcask v5.0.0 upgrade (64-bit timestamp flag-day, breaking both ABI and **on-disk format**, `SOVERSION` 4→5): `tstamp`/`expiry_at` widen u32→u64 end to end (Y2038 readiness), fixing a u32 wraparound with huge `expiry_secs` that misjudged every key as expired; **no API change** for Erlang callers (`tstamp` was always an arbitrary-precision integer); the `bitcask.meta` v4 gate cleanly refuses old u32-era databases — migrate existing ones offline and non-destructively with upstream's `bitcask_migrate tstamp64`, no re-ingest needed
 
 ## License

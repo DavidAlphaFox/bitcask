@@ -96,7 +96,8 @@ list，churn 下内存有界，不再依赖 merge 才回收。
 
 ### 向量 / 混合检索（向量模式）
 
-向量检索需索引模式 + 向量配置（open 配 `{embedder, {Provider, Cfg}}`，或低层 `{vector_dim, N}` + 自带向量）。`search_vector` 是纯向量近邻，`search_hybrid` 是 BM25 + 向量 RRF 融合。两者 arity 都是缺省项逐级展开。
+向量检索需索引模式 + 向量配置（open 配 `{embedder, {Provider, Cfg}}`，或低层 `{vector_dim, N}` + 自带向量）。
+`openai` / `anthropic` / 本地 llama 与 embedder 进程的实现在 `bitcask_vector` 应用里，用它们要把 `bitcask_vector` 加进依赖。`search_vector` 是纯向量近邻，`search_hybrid` 是 BM25 + 向量 RRF 融合。两者 arity 都是缺省项逐级展开。
 
 ```erlang
 %% open 配 embedder（put #{text=>...} 与查询都自动 embed）
@@ -124,11 +125,11 @@ list，churn 下内存有界，不再依赖 merge 才回收。
 - 详尽参数/arity 展开表见 [`doc/api-zh.md`](api-zh.md) 向量/混合检索节。
 
 **独立 embedder 进程**（有状态 provider 用；HTTP 档不需要）— application env
-里配上，由 `bitcask_sup` 起，`bitcask:open` 按名字引用：
+里配上，由 `bitcask_vector_sup` 起，`bitcask:open` 按名字引用（open 会先确保 `bitcask_vector` 已启动）：
 
 ```erlang
-%% sys.config
-{bitcask, [{embedder, #{name     => my_emb,
+%% sys.config（拆分前写在 {bitcask, [...]} 下，旧位置仍认）
+{bitcask_vector, [{embedder, #{name     => my_emb,
                         provider => {custom, bitcask_embedder_llama},
                         config   => #{model_path => <<"/models/Qwen3-Embedding-0.6B-Q8_0.gguf">>,
                                       pooling => last,   % Qwen3-Embedding 要 last；BERT/BGE 要 cls
@@ -139,15 +140,15 @@ list，churn 下内存有界，不再依赖 merge 才回收。
 2> H2 = bitcask:open("/tmp/v2", [read_write, {analyzer, whitespace}, {embedder, my_emb}]).
 ```
 
-多个 cask 共用一份权重，生命周期跟着进程走。⚠️ 配了却起不来会让整个 bitcask
-application 起不来（有意如此），`open` 返回 `{error, {bitcask_app_start_failed, _}}`。
+多个 cask 共用一份权重，生命周期跟着进程走。⚠️ 配了却起不来会让 bitcask_vector
+application 起不来（有意如此），`open` 返回 `{error, {bitcask_vector_app_start_failed, _}}`。
 ⚠️ `bitcask:close/1` **不会**释放 embedder；`{embedder, {Provider, Cfg}}` 那条是
 每 open 一次建一份 ctx（本地模型 = 每次装一份权重）。
 
 **本地嵌入（不经 HTTP 端点，可选）** — 需 `BITCASK_WITH_LLAMA=1 rebar3 compile`
 构建。这是另开一档不是替换 HTTP：换档 = 落库维度变了 = 全量重建索引，且 ggml 的
 `abort()` 会带走整个 node。取舍、实测数字与排错见
-[`doc/local-embedding-zh.md`](local-embedding-zh.md)。
+[`local-embedding-zh.md`](../apps/bitcask_vector/doc/local-embedding-zh.md)。
 
 向量引擎（v4.0.0）：open 时加 `{vector_engine, hnsw | ivfrq | diskann}`——
 `hnsw`（默认，内存图，≤ 数 M 向量）、`ivfrq`（IVF-RaBitQ 磁盘档，10M-100M 推荐，

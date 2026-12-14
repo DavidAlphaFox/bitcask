@@ -61,6 +61,22 @@ init(Opts) when is_map(Opts) ->
         undefined ->
             {error, {missing_opt, server}};
         Ref ->
+            %% env 里配的 embedder 挂在 bitcask_vector_sup 下：按名字引用之前先确保
+            %% bitcask_vector 应用起来了（拆分前这件事由 bitcask:open/2 启动 bitcask
+            %% 应用顺带完成）。起不来 = 配置写错，当场报出来，别返回一个装作正常的句柄。
+            case ensure_vector_app() of
+                ok             -> init_ref(Ref, Opts);
+                {error, _} = E -> E
+            end
+    end.
+
+ensure_vector_app() ->
+    case application:ensure_all_started(bitcask_vector) of
+        {ok, _}         -> ok;
+        {error, Reason} -> {error, {bitcask_vector_app_start_failed, Reason}}
+    end.
+
+init_ref(Ref, Opts) ->
             %% 池还是单进程？先问池，问不到就当单进程。
             {Probe, Workers} =
                 case bitcask_embedder_pool:workers(Ref) of
@@ -82,8 +98,7 @@ init(Opts) when is_map(Opts) ->
                            dim        => Dim,
                            vector_dim => VDim,
                            config     => Cfg}}
-            end
-    end.
+            end.
 
 %% ===================================================================
 %% Provider behaviour: embed/2

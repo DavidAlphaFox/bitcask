@@ -2,6 +2,10 @@
 
 中文版见 [`CHANGELOG.md`](CHANGELOG.md). Versions follow bitcask at the repository root.
 
+## [16.0.0] — 2026-12-14
+
+No changes in this application; the version follows `bitcask` 16.0.0 (vector generation split into `bitcask_vector`, llama.cpp bumped to v1.1.1). Details in the root `CHANGELOG_EN.md`.
+
 ## [15.2.0] — 2026-12-02
 
 Released with `bitcask` 15.2.0 (TASK M36): the paper preset runs all rounds with a real judge; evaluation gains a System One judge.

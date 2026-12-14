@@ -14,7 +14,7 @@ English API: [`api-en.md`](api-en.md)。完整函数签名与参数见
 | BM25 | 全文、短语、多字段、近邻、模糊、通配符、meta filter、高亮 | open 加 `{analyzer, _}` | 未启用分析器时搜索返回 `{error, no_index}` |
 | 向量检索 | 近似最近邻、meta filter、精确重排 | 索引模式 + embedder 或 `{vector_dim, N}` | 引擎与度量建库固定；磁盘档要求 cosine / dot |
 | 混合检索 | BM25 与向量 RRF 融合 | 索引 + 向量路径 | 文本与向量两路都可用时效果最好；单路可退化 |
-| Embedder | OpenAI 兼容 HTTP、可插拔 behaviour、本地 llama.cpp | `{embedder, _}` 或独立进程 | 本地后端默认不构建；换模型 / 维度需重建索引 |
+| Embedder | 核心：可插拔 behaviour（`bitcask_embedder`）；`bitcask_vector` 应用：OpenAI / Anthropic 兼容 HTTP、本地 llama.cpp、独立进程 / 池 | `{embedder, _}` 或独立进程 | 具体 provider 要依赖 `bitcask_vector`；本地后端默认不构建；换模型 / 维度需重建索引 |
 | 图层 | 顶点、标签、边、度数、邻接读写、事务式边写 | `graphdb:open/2` | 新库缺省布局 2：大组的块目录外置成 B+ 树（见 graph-layout-2-zh.md）；旧版本打不开布局 2，需旧程序兼容时建库传 `{adj_layout, 1}` |
 | Cypher | openCypher 子集、参数、预编译、explain、游标 | `bitcask_cypher:q/2,3,4` | 写语句一个事务；向量 / 全文需相应模式 |
 | 运维 | merge、needs_merge、status、过期、崩溃锁回收 | open 选项或显式 API | 活跃写入文件会被 merge 跳过 |
@@ -43,7 +43,8 @@ English API: [`api-en.md`](api-en.md)。完整函数签名与参数见
 - 度量支持 `cosine`、`dot`、`l2`；三者统一为“分数越大越相似”。磁盘引擎要求
   `cosine` 或 `dot`。
 - HTTP embedder 无状态，可直接放在 open 选项里；本地 llama.cpp 后端有状态且
-  默认不构建，详见 [`local-embedding-zh.md`](local-embedding-zh.md)。
+  默认不构建，详见 [`local-embedding-zh.md`](../apps/bitcask_vector/doc/local-embedding-zh.md)。两者都在
+  `bitcask_vector` 应用里，核心只留契约。
 
 ## 图与 Cypher
 
@@ -60,8 +61,8 @@ English API: [`api-en.md`](api-en.md)。完整函数签名与参数见
 - 核心 NIF 由 C++23 与 libbitcask 构建生成；Erlang 侧只是薄门面。
 - 常规构建需要 Erlang/OTP ≥ 27 与 ICU 开发包。
 - CMake 可另开 GoogleTests、基准、ASan / TSan 构建树；Sanitizer 一次只能启用一种。
-- llama.cpp 本地嵌入 NIF 通过 `BITCASK_WITH_LLAMA=1` 显式开启，默认关闭时产物
-  与未引入该后端时一致。
+- llama.cpp 本地嵌入 NIF 属于 `bitcask_vector` 应用（独立 CMake 工程、构建树 `_build/cmake-vector`、
+  子模块 `apps/bitcask_vector/third_party/llama.cpp`），通过 `BITCASK_WITH_LLAMA=1` 显式开启；核心构建与它无关。
 
 ## 常见限制
 
@@ -80,5 +81,5 @@ English API: [`api-en.md`](api-en.md)。完整函数签名与参数见
 - 实用方法、运维与错误排查：[`USAGE.md`](USAGE.md)
 - API 签名与返回值：[`api-zh.md`](api-zh.md)
 - 图查询语言：[`../apps/bitcask_cypher/doc/cypher-zh.md`](../apps/bitcask_cypher/doc/cypher-zh.md)
-- 本地嵌入与 GPU：[`local-embedding-zh.md`](local-embedding-zh.md)
+- 本地嵌入与 GPU：[`local-embedding-zh.md`](../apps/bitcask_vector/doc/local-embedding-zh.md)
 - 事务设计：[`txn-layer-design-zh.md`](txn-layer-design-zh.md)

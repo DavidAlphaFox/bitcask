@@ -3,7 +3,15 @@
 English version: [`local-embedding-en.md`](local-embedding-en.md)。
 
 在 BEAM 进程内直接算 embedding，不经 HTTP 端点。产物是**第二个 NIF**
-`apps/bitcask/priv/bitcask_llama.so`，与核心的 `apps/bitcask/priv/bitcask_cpp.so` 互不依赖。
+`apps/bitcask_vector/priv/bitcask_llama.so`，与核心的 `apps/bitcask_vector/priv/bitcask_cpp.so` 互不依赖。
+
+> **向量拆分（16.0.0）**：本地嵌入后端连同所有 embedding provider、embedder 进程 / 池
+> 已从核心 `bitcask` 拆到独立应用 **`bitcask_vector`**（`apps/bitcask_vector/`）。llama.cpp
+> 子模块跟着搬到 `apps/bitcask_vector/third_party/llama.cpp`，并升到 tag `v1.1.1`；CMake 是
+> 独立工程（构建树 `_build/cmake-vector`）；application env 改在 `bitcask_vector` 名下（旧位置
+> `{bitcask_vector, [{embedder, _}]}` 仍被读取，带 deprecation warning）。核心只留 embedder 契约
+> `bitcask_embedder`，`bitcask:open/2` 的 `{embedder, _}` 写法不变——下游把 `bitcask_vector`
+> 加进依赖即可。
 
 **默认不构建。** 关掉时本仓库的构建产物与这个后端存在之前一字不差：不拉子模块、
 不加 CMake 开关、不多任何 target。
@@ -41,23 +49,23 @@ BITCASK_WITH_LLAMA=1 rebar3 compile
 或直接用 CMake：
 
 ```sh
-cmake -S apps/bitcask -B _build/cmake -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release \
-      -DBITCASK_WITH_LLAMA=ON
-cmake --build _build/cmake --target bitcask_llama -j
+cmake -S apps/bitcask_vector -B _build/cmake-vector -DCMAKE_BUILD_TYPE=Release
+cmake --build _build/cmake-vector --target bitcask_llama -j
 ```
 
-首次会拉 `third_party/llama.cpp` 子模块（约 200 MB，钉在 tag `v1.0.0`）并全量
-编译，是分钟级。之后增量是 no-op。
+首次会拉 `apps/bitcask_vector/third_party/llama.cpp` 子模块（约 200 MB，钉在 tag `v1.1.1`）
+并全量编译，是分钟级。之后增量是 no-op。GPU 后端开关 `BITCASK_LLAMA_CUDA` /
+`BITCASK_LLAMA_VULKAN`（`AUTO|ON|OFF`）走 rebar3 时设成环境变量，直接用 CMake 时写 `-D`。
 
-构建完 `apps/bitcask/priv/` 下会多出一组共享库：
+构建完 `apps/bitcask_vector/priv/` 下会多出一组共享库：
 
 ```
-apps/bitcask/priv/bitcask_llama.so          ← NIF 本体
-apps/bitcask/priv/libggml-base.so*          ← ggml 核心（必须是共享库）
-apps/bitcask/priv/libggml-cpu-{x64,sse42,sandybridge,ivybridge,haswell,piledriver,
+apps/bitcask_vector/priv/bitcask_llama.so          ← NIF 本体
+apps/bitcask_vector/priv/libggml-base.so*          ← ggml 核心（必须是共享库）
+apps/bitcask_vector/priv/libggml-cpu-{x64,sse42,sandybridge,ivybridge,haswell,piledriver,
                   skylakex,cannonlake,cascadelake,icelake,cooperlake,
                   zen4,alderlake,sapphirerapids}.so   ← 14 个 CPU 变体（x86；ARM 上另一套）
-apps/bitcask/priv/libggml.so* apps/bitcask/priv/libllama.so*
+apps/bitcask_vector/priv/libggml.so* apps/bitcask_vector/priv/libllama.so*
 ```
 
 **这些变体是运行时按 CPU 微架构 `dlopen` 的**，不是构建期选一个。发行时必须
@@ -82,11 +90,11 @@ apps/bitcask/priv/libggml.so* apps/bitcask/priv/libllama.so*
 共享的逻辑（输入裁剪、维度校验、MRL 截断+重归一）在
 `bitcask_embedder_util`，两档共用一份。
 
-### 3.1 内置档的形态：application env + `bitcask_sup`
+### 3.1 内置档的形态：application env + `bitcask_vector_sup`
 
 ```erlang
-%% sys.config / app env
-{bitcask, [
+%% sys.config / app env（拆分前写在 {bitcask, [...]} 下，旧位置仍认）
+{bitcask_vector, [
   {embedder, #{name     => my_embedder,
                provider => {custom, bitcask_embedder_llama},
                config   => #{model_path => <<"/models/Qwen3-Embedding-0.6B-Q8_0.gguf">>,
@@ -109,14 +117,16 @@ ok = bitcask:put(H1, <<"d1">>, #{text => <<"猫在垫子上睡觉"/utf8>>}),
 **没配就没有这个 child**，bitcask 不依赖 embedder。也可以不用 app env，自己
 `start_link/2` 或用 `child_spec/3` 挂进你自己的 supervision tree。
 
-> ⚠️ **配了却起不来（GGUF 路径写错、pooling 解析成 NONE …）会让整个 bitcask
+> ⚠️ **配了却起不来（GGUF 路径写错、pooling 解析成 NONE …）会让整个 bitcask_vector
 > application 起不来，这是有意的。** 配置了嵌入模型就说明业务要用它，此时
 > "静静地降级成没有嵌入能力"比当场死掉危险得多：前者要等到检索结果不对才发现，
 > 而那时候库已经写脏了（维度和语义都不对）。
 >
-> 为此 `bitcask:open/2` 也**不再吞掉** `application:start` 的失败——从前那句
-> `catch application:start(bitcask)` 会把它吃干净，然后照常返回一个看起来正常
-> 的句柄。现在返回 `{error, {bitcask_app_start_failed, Reason}}`。
+> `bitcask:open(Dir, [{embedder, my_embedder}])` 会先确保 `bitcask_vector` 已启动
+> （`bitcask_embedder_proxy:init/1` 里 `ensure_all_started`），起不来时返回
+> `{error, {bitcask_vector_app_start_failed, Reason}}`，而不是一个看起来正常的句柄。
+> （拆分前 embedder child 挂在 `bitcask_sup` 下，同一件事表现为
+> `{error, {bitcask_app_start_failed, Reason}}`。）
 
 **为什么本地模型必须走进程**——三件事一次解决：
 
@@ -222,9 +232,9 @@ bitcask 是跑在服务器上的产品，取舍是**性能优先，体积不是�
 脚本也按这条线切开——两段可以在不同机器上分别跑：
 
 ```sh
-apps/bitcask/scripts/detect-llama-backends.sh --build     # 构建机：有没有 SDK
-apps/bitcask/scripts/detect-llama-backends.sh --runtime   # 部署机：有没有卡 + 这个包用不用得上
-apps/bitcask/scripts/detect-llama-backends.sh             # 两段都跑
+apps/bitcask_vector/scripts/detect-llama-backends.sh --build     # 构建机：有没有 SDK
+apps/bitcask_vector/scripts/detect-llama-backends.sh --runtime   # 部署机：有没有卡 + 这个包用不用得上
+apps/bitcask_vector/scripts/detect-llama-backends.sh             # 两段都跑
 ```
 
 #### 构建期：探测 SDK，决定编什么
@@ -245,7 +255,7 @@ apps/bitcask/scripts/detect-llama-backends.sh             # 两段都跑
 > 打开 `GGML_VULKAN` 会**直接把构建炸掉**——而 AUTO 的全部意义是"没有就安静地
 > 不编"。
 
-`apps/bitcask/scripts/detect-llama-backends.sh` 是**构建期工具**：CMake 只会说"没找到"，它会
+`apps/bitcask_vector/scripts/detect-llama-backends.sh` 是**构建期工具**：CMake 只会说"没找到"，它会
 说**缺哪个包**，并给出建议的构建命令。
 
 #### 运行期：Erlang 自己决定用哪个后端
@@ -290,7 +300,7 @@ apps/bitcask/scripts/detect-llama-backends.sh             # 两段都跑
 单卡显存占用仍是**一份**权重（各在各的卡上），不是 N 份叠在一张卡上。
 
 ```erlang
-{bitcask, [{embedder,
+{bitcask_vector, [{embedder,
     #{name      => my_embedder,
       provider  => {custom, bitcask_embedder_llama},
       instances => [0, 1, 2, 3],     %% 4 卡，各一个 instance
@@ -317,7 +327,7 @@ K 个同配置 worker，`config` 原样透传（**不注入** `gpu_index`——�
 由 config 自己的 `backend` / `gpu_index` 决定）。
 
 ```erlang
-{ok, _} = application:ensure_all_started(bitcask),
+{ok, _} = application:ensure_all_started(bitcask_vector),
 %% application env:
 %% {embedder, #{name => my_embedder, slots => 4,
 %%              provider => {custom, bitcask_embedder_llama},
@@ -424,7 +434,7 @@ application 起不来。
 **(1) CUDA 运行时随包走。** `GGML_STATIC` 与我们必须开的 `BUILD_SHARED_LIBS=ON`
 冲突（前者会加全局 `-static`），所以 `libggml-cuda.so` 是**动态**链
 cudart / cublas / cublasLt 的。默认 `BITCASK_LLAMA_CUDA_BUNDLE_RUNTIME=ON` 会把
-这三个库平铺进 `apps/bitcask/priv/`，和它们的使用者并排、靠 `$ORIGIN` 解析。
+这三个库平铺进 `apps/bitcask_vector/priv/`，和它们的使用者并排、靠 `$ORIGIN` 解析。
 
 > cuBLAS 确实很大（CUDA 12 下几百 MB），但换掉的是一整类"构建机上好好的、到
 > 目标机就没 GPU"的故障——而且那种故障**不报错**：ggml 对后端 `dlopen` 失败是
@@ -446,7 +456,7 @@ Blackwell。产物大得多，但**换一台机器就没有可用 kernel** 这�
 #### 用
 
 ```erlang
-{bitcask, [{embedder, #{name => my_embedder,
+{bitcask_vector, [{embedder, #{name => my_embedder,
                         provider => {custom, bitcask_embedder_llama},
                         config => #{model_path => <<"/models/qwen3-emb.gguf">>,
                                     pooling    => last,
@@ -572,7 +582,7 @@ worker 喂，K 张卡里同时只有一张在算。某个 worker 那一段失败
 > 请求**报 400，一条空文档就把同批的另外 63 条一起废掉。
 
 解析逻辑是纯函数（`bitcask_embedder_util:parse_embedding_batch/3`），有不打网络的
-单测（`apps/bitcask/test/bitcask_embedder_util_tests.erl`）——包括故意乱序返回的那一条。
+单测（`apps/bitcask_vector/test/bitcask_embedder_util_tests.erl`）——包括故意乱序返回的那一条。
 
 
 ---
@@ -616,7 +626,7 @@ NIF **在加载这一步就拒绝 NONE**，给一条能照做的错。但注意�
 
 > ⚠️ **配成"错的那一个"（GGUF 带了错值）这条链检测不出来。** 加载会成功、嵌入
 > 会成功、向量长度也对，只是语义全错。唯一的判据是自检探针——
-> `apps/bitcask/test/bitcask_llama_tests.erl` 的 `self_check_semantics_test_`：近义句相似度
+> `apps/bitcask_vector/test/bitcask_llama_tests.erl` 的 `self_check_semantics_test_`：近义句相似度
 > 必须显著高于无关句。换模型时**跑一遍那个用例**。
 
 对照表：Qwen3-Embedding 要 `last`，BERT/BGE 要 `cls`，E5/GTE 要 `mean`。
@@ -709,7 +719,7 @@ bitcask_llama_nifs:last_error().      %% llama/ggml 打的最后一条 error
 | 症状 | 原因 |
 |---|---|
 | `{error, {llama_nif_unavailable, _, _}}` | 没开 `BITCASK_WITH_LLAMA` 构建 |
-| `ensure_backend` 返回 `{ok, 0}` | `apps/bitcask/priv/` 里没有匹配本机 CPU 的 `libggml-cpu-*` |
+| `ensure_backend` 返回 `{ok, 0}` | `apps/bitcask_vector/priv/` 里没有匹配本机 CPU 的 `libggml-cpu-*` |
 | `{error, {pooling_none, _}}` | GGUF 没带 `pooling_type`，显式配 `pooling` |
 | `{error, {model_not_found, _}}` | 路径不对（Erlang 侧就拦下了，没进 llama） |
 | `{error, {dim_mismatch, _}}` | 配置里的 `dim` 与模型实际维度不符 |
@@ -721,14 +731,14 @@ bitcask_llama_nifs:last_error().      %% llama/ggml 打的最后一条 error
 | `{error, {bad_opt, {instances, duplicate_gpu}}}` | 同一张卡出现在两个 instance 里 |
 | `{error, {bad_gpu_index, _}}` | `gpu_index` 超出这台机器的卡数 —— 按 `backend_info()` 的设备表开池 |
 | `{error, {bad_backend, _}}` / `{error, {bad_split_mode, _}}` | 取值只能是 auto\|cuda\|vulkan\|cpu / none\|layer\|row |
-| `gpu_status()` 返回 `no_gpu_device` | 包里有 CUDA 但机器上没卡 —— 装驱动 / 容器透传 / 查依赖，跑 `apps/bitcask/scripts/detect-llama-backends.sh --runtime` |
+| `gpu_status()` 返回 `no_gpu_device` | 包里有 CUDA 但机器上没卡 —— 装驱动 / 容器透传 / 查依赖，跑 `apps/bitcask_vector/scripts/detect-llama-backends.sh --runtime` |
 
 ## 8. 测试
 
 构建期 SDK 探测（**构建机**上跑；运行期不需要脚本）：
 
 ```sh
-apps/bitcask/scripts/detect-llama-backends.sh
+apps/bitcask_vector/scripts/detect-llama-backends.sh
 ```
 
 ```sh

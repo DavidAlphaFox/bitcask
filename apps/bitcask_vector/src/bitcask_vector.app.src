@@ -1,0 +1,42 @@
+{application, bitcask_vector,
+ [
+  {description, "Vector generation for bitcask: embedding providers (OpenAI / Anthropic HTTP, local llama.cpp), embedder processes and pools"},
+  {vsn, "16.0.0"},
+  {modules, []},
+  {registered, [bitcask_vector_sup]},
+  %% inets：HTTP 档 provider（openai / anthropic）用 httpc，用到时由 bitcask_embedder_util 按需
+  %% ensure_all_started，**不**列进启动依赖——只用本地 llama 或自定义 provider 的部署不该被它拖着起。
+  {applications, [kernel, stdlib, bitcask]},
+  {mod, {bitcask_vector_app, []}},
+  {env, [
+         %% Optional embedder process, started by bitcask_vector_sup.
+         %%
+         %%   {embedder, #{name     => my_embedder,   % optional registered name
+         %%                provider => {custom, bitcask_embedder_llama},
+         %%                config   => #{model_path => <<"/models/x.gguf">>,
+         %%                              pooling => last, n_ctx => 512}}}
+         %%
+         %% Leave it undefined (the default) and no such child is started.
+         %%
+         %% Compatibility: before the split this key lived under the bitcask
+         %% application ({bitcask, [{embedder, Spec}]}). When it is undefined
+         %% here, bitcask_vector_sup falls back to the old location (and logs
+         %% a warning), so existing sys.config files keep working.
+         %%
+         %% ⚠️ If it IS configured and fails to start (bad GGUF path, pooling
+         %% resolving to NONE, ...) the whole bitcask_vector application fails
+         %% to start, on purpose: configuring an embedding model means the
+         %% workload needs it, and silently degrading to "no embeddings" is
+         %% far more dangerous than dying -- you would only notice once the
+         %% search results are wrong, by which point the store is dirty.
+         %% bitcask:open(Dir, [{embedder, Name}]) surfaces this as
+         %% {error, {bitcask_vector_app_start_failed, _}} rather than handing
+         %% back a handle that looks fine.
+         %%
+         %% ⚠️ Only put *stateful* providers here (the local llama backend).
+         %% HTTP providers are stateless and want concurrency -- use
+         %% {embedder, {openai, Cfg}} at bitcask:open/2 instead; no process
+         %% needed.
+         {embedder, undefined}
+        ]}
+ ]}.

@@ -2,6 +2,10 @@
 
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。版本号与仓库根目录的 bitcask 同步。
 
+## [16.0.0] — 2026-12-14
+
+本应用没有变化，版本号跟随 `bitcask` 16.0.0（向量生成拆为 `bitcask_vector`、llama.cpp 升 v1.1.1）。明细见根目录 `CHANGELOG.md`。
+
 ## [15.2.0] — 2026-12-02
 
 随 `bitcask` 15.2.0 发布（TASK M36）：论文档接真打分器时能跑完全部轮次；评估加 System One 打分器。⚠ 行为变化：论文档缺省不再限时。

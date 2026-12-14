@@ -3,6 +3,39 @@
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。
 格式大致遵循 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [16.0.0] — 2026-12-14
+
+向量生成拆为独立应用 **`bitcask_vector`**（TASK C3），llama.cpp 跟着搬过去并升 **v1.0.0 → v1.1.1**。libbitcask 已是上游最新的 15.0.0
+（`810b9c2`，上游 `main` 与 tag 15.0.0 同一提交），不需要升级。盘上格式不变。MAJOR：核心删了 8 个模块与 application env 键 `embedder`；四个应用的 `vsn` 都是 16.0.0。
+⚠ 下游要点：用 `{embedder, {openai | anthropic, _}}`、`{embedder, ServerRef}` 或 `bitcask_embedder_llama` 的，要把
+`bitcask_vector` 加进依赖（`git_subdir … "apps/bitcask_vector"`）；只用 KV / 检索 / 图 / 手动向量（`{vector_dim, N}`）的不受影响。
+
+### Added
+
+- 新应用 `apps/bitcask_vector/`：embedding provider（openai / anthropic HTTP、本地 llama）、embedder 进程与池、本地嵌入 NIF
+  （`priv/bitcask_llama.so`）与 llama.cpp 子模块，自带 CMake 工程（构建树 `_build/cmake-vector`）与 `bitcask_vector_sup`。
+  明细见 `apps/bitcask_vector/CHANGELOG.md`。
+- `bitcask_embedder:new/2` 解析不到实现模块时返回 `{error, {provider_unavailable, Provider, Module}}`、Provider 形状不对返回
+  `{error, {bad_provider, Provider}}`（原来是 undef / function_clause 崩溃）。
+
+### Changed
+
+- 核心只留 embedder **契约** `bitcask_embedder`（behaviour、上下文类型、`embed` / `embed_batch` 分派）；`openai` / `anthropic` 两个
+  别名与 `{embedder, ServerRef}` 在运行期按模块名解析，核心编译期不依赖 `bitcask_vector`。`bitcask:open/2` 的 `{embedder, _}` 写法、
+  自动 embed、`search_vector({text, _})` / `search_hybrid` auto / `bitcask_query` 的 `vector => {text, _}` 行为都不变。
+- application env `{embedder, Spec}` 挪到 `bitcask_vector` 名下（`bitcask_vector_sup` 起）；`{bitcask, [{embedder, Spec}]}` 仍被
+  读取（deprecation warning）。配错时由 `bitcask:open(Dir, [{embedder, Name}])` 报 `{error, {bitcask_vector_app_start_failed, _}}`
+  （原来是 `{bitcask_app_start_failed, _}`；不带 embedder 的 open 不再受 embedder 配置影响）。
+- llama.cpp v1.0.0 → v1.1.1（子模块路径 `third_party/llama.cpp` → `apps/bitcask_vector/third_party/llama.cpp`）；NIF 前向改用
+  `llama_batch_ext` + `llama_process`。
+- 核心 `rebar.config` / CMake 去掉 `BITCASK_WITH_LLAMA` 一节（开关搬到 `bitcask_vector`，名字不变）；旧构建树里
+  `BITCASK_WITH_LLAMA:BOOL=ON` 的缓存会自动重配一次。
+
+### Removed
+
+- 核心里的 `bitcask_embedder_openai` / `_anthropic` / `_llama` / `_server` / `_pool` / `_proxy` / `_util`、`bitcask_llama_nifs`、
+  `cpp/llama/`、`scripts/detect-llama-backends.sh`、`doc/local-embedding-{zh,en}.md`（都搬到 `apps/bitcask_vector/`，模块名不变）。
+
 ## [15.2.0] — 2026-12-02
 
 只动 `bitcask_sag`（TASK M36）。libbitcask 仍是 15.0.0（`810b9c2`），`bitcask` 核心与 `bitcask_cypher` 没有变化；三个应用的 `vsn` 都是 15.2.0。

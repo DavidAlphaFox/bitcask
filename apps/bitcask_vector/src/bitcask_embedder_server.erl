@@ -20,10 +20,10 @@
 %%
 %%   === 怎么起 ===
 %%
-%%   **推荐：配 application env，由 bitcask_sup 起。** 不配就不起，bitcask
-%%   不依赖它：
+%%   **推荐：配 application env，由 bitcask_vector_sup 起。** 不配就不起，bitcask
+%%   不依赖它（拆分前的位置 {bitcask, [{embedder, _}]} 仍被读取，带 warning）：
 %%
-%%       {bitcask, [{embedder,
+%%       {bitcask_vector, [{embedder,
 %%           #{name     => my_embedder,          %% 可选，注册名
 %%             provider => {custom, bitcask_embedder_llama},
 %%             config   => #{model_path => <<"/models/qwen3-emb.gguf">>,
@@ -34,12 +34,12 @@
 %%       H2 = bitcask:open(Dir2, [read_write, {analyzer, whitespace},
 %%                                {embedder, my_embedder}]),   %% 共用同一份权重
 %%
-%%   ⚠️ **配了却起不来（GGUF 路径写错、pooling 解析成 NONE …）会让整个 bitcask
-%%      application 起不来，这是有意的**：配置了嵌入模型就说明业务要用它，此时
-%%      "静静地降级成没有嵌入能力"比当场死掉危险得多——前者要到检索结果不对
-%%      才发现，那时候库已经写脏了。
-%%      为此 bitcask:open/2 也不再吞掉 application:start 的失败（从前那句
-%%      `catch application:start(bitcask)` 会把它吃干净）。
+%%   ⚠️ **配了却起不来（GGUF 路径写错、pooling 解析成 NONE …）会让整个
+%%      bitcask_vector application 起不来，这是有意的**：配置了嵌入模型就说明业务
+%%      要用它，此时"静静地降级成没有嵌入能力"比当场死掉危险得多——前者要到检索
+%%      结果不对才发现，那时候库已经写脏了。
+%%      bitcask:open(Dir, [{embedder, Name}]) 经 bitcask_embedder_proxy 先启动
+%%      bitcask_vector，失败时返回 {error, {bitcask_vector_app_start_failed, _}}。
 %%
 %%   也可以自己 start_link / 放进自己的 supervision tree：
 %%
@@ -186,7 +186,7 @@ init(Opts) ->
             case bitcask_embedder:new(Provider, Cfg) of
                 {error, Reason} ->
                     %% 起不来就明确 stop，别装作起来了——半死的 embedder 会让
-                    %% 每一次 put 都在运行期才发现问题。挂在 bitcask_sup 下时
+                    %% 每一次 put 都在运行期才发现问题。挂在 bitcask_vector_sup 下时
                     %% 这一步的失败会一路冒到 application:start，那正是我们要的
                     %% ——配了模型却路径写错，就该当场死给用户看。
                     {stop, Reason};

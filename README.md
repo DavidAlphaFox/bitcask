@@ -7,7 +7,8 @@
 Bitcask 是一个用 C++23 实现的日志结构键值存储引擎，通过 Erlang NIF 暴露 API。
 核心支持 KV 读写、有序范围扫描、原子批与隔离事务；在同一引擎上可以启用 BM25
 全文检索、向量近邻搜索和 RRF 混合检索。仓库内还提供 `graphdb` 图层、
-`bitcask_cypher` 图查询语言与 `bitcask_sag` 多跳检索（SAG2）。
+`bitcask_cypher` 图查询语言、`bitcask_sag` 多跳检索（SAG2）与 `bitcask_vector`
+向量生成（embedding provider、embedder 进程、本地 llama.cpp）。
 
 架构上是单一 C++23 NIF（`apps/bitcask/cpp/`）加薄 Erlang 门面
 （`apps/bitcask/src/bitcask.erl`）。所有业务调用经 `bitcask_cpp_nifs` 到
@@ -23,7 +24,7 @@ Bitcask 是一个用 C++23 实现的日志结构键值存储引擎，通过 Erla
 | 判定驱动的多跳检索（桥接词、图通道、打分器接口） | [SAG 使用说明](apps/bitcask_sag/doc/sag-zh.md) |
 | 了解能力边界、模式与常见限制 | [能力与约束](doc/capabilities-zh.md) |
 | 复制常用操作、事务、合并、排错示例 | [实用方法](doc/USAGE.md) |
-| 配置本地嵌入模型与 GPU | [本地嵌入指南](doc/local-embedding-zh.md) |
+| 文本转向量：HTTP 端点 / 本地嵌入模型与 GPU | [bitcask_vector](apps/bitcask_vector/README.md) / [本地嵌入指南](apps/bitcask_vector/doc/local-embedding-zh.md) |
 | 查历史变更、兼容性与迁移 | [CHANGELOG](CHANGELOG.md) / [ROADMAP](ROADMAP.md) |
 
 ## 安装与依赖
@@ -32,7 +33,14 @@ Bitcask 是一个用 C++23 实现的日志结构键值存储引擎，通过 Erla
 
 ```erlang
 {deps, [{bitcask, {git_subdir, "https://github.com/DavidAlphaFox/bitcask.git",
-                   {tag, "15.2.0"}, "apps/bitcask"}}]}.
+                   {tag, "16.0.0"}, "apps/bitcask"}}]}.
+```
+
+要用 openai / anthropic / 本地 llama 等 embedding provider 时再加上向量生成应用（16.0.0 起从核心拆出）：
+
+```erlang
+{bitcask_vector, {git_subdir, "https://github.com/DavidAlphaFox/bitcask.git",
+                  {tag, "16.0.0"}, "apps/bitcask_vector"}}
 ```
 
 rebar3 3.14 起支持 `git_subdir`。它会克隆本仓库，在 `apps/bitcask` 执行构建
@@ -63,14 +71,19 @@ Sanitizer 构建通过 `BITCASK_SANITIZE=address,undefined` 或
 `BITCASK_SANITIZE=thread` 开启；ASan 与 TSan 一次只能启用一种。
 
 基准构建使用 `CMAKE_BUILD_TYPE=Release` 和
-`BITCASK_BUILD_BENCHMARKS=ON`。本地 llama.cpp 嵌入后端默认不构建：
+`BITCASK_BUILD_BENCHMARKS=ON`。
+
+向量生成（embedding provider、embedder 进程 / 池、本地 llama.cpp）在独立应用
+`apps/bitcask_vector/`，核心不依赖它；用 `{embedder, {openai, _}}` 之类时把它也加进依赖。
+本地 llama.cpp 嵌入后端默认不构建：
 
 ```sh
 BITCASK_WITH_LLAMA=1 rebar3 compile
 ```
 
-它会额外生成 `apps/bitcask/priv/bitcask_llama.so`。配置、GPU 探测、性能与排错
-见 [本地嵌入指南](doc/local-embedding-zh.md)。
+它会额外生成 `apps/bitcask_vector/priv/bitcask_llama.so`（llama.cpp 子模块在
+`apps/bitcask_vector/third_party/llama.cpp`，tag `v1.1.1`）。配置、GPU 探测、性能与排错
+见 [本地嵌入指南](apps/bitcask_vector/doc/local-embedding-zh.md)。
 
 ## 快速上手
 
@@ -107,6 +120,7 @@ ok = bitcask:close(H).
 | `apps/bitcask/` | 核心 Erlang 门面、C++ NIF、测试、示例与子模块 |
 | `apps/bitcask_cypher/` | openCypher 子集查询层，只依赖核心公开 API |
 | `apps/bitcask_sag/` | SAG 检索族（判定驱动的多跳检索 + 图扩展），只有能力、不带模型，只依赖核心公开 API |
+| `apps/bitcask_vector/` | 向量生成：embedding provider（OpenAI / Anthropic 兼容 HTTP、本地 llama.cpp）、embedder 进程与池、本地嵌入 NIF 与 llama.cpp 子模块 |
 | `doc/` | API、能力、实用方法与设计文档 |
 | `CHANGELOG.md` / `CHANGELOG_EN.md` | 版本历史与兼容性说明 |
 | `ROADMAP.md` / `ROADMAP_EN.md` | 路线图 |
@@ -140,8 +154,8 @@ ok = bitcask:close(H).
 
 - [使用指南](doc/USAGE.md)：常用读写、范围查询、原子批与事务、崩溃恢复、
   merge、过期、裸 NIF 调用和常见错误。
-- [本地嵌入指南](doc/local-embedding-zh.md)：llama.cpp 后端、embedder 进程、
-  CUDA / Vulkan 与诊断。
+- [本地嵌入指南](apps/bitcask_vector/doc/local-embedding-zh.md)：llama.cpp 后端、embedder 进程、
+  CUDA / Vulkan 与诊断（`bitcask_vector` 应用）。
 - [迁移工具](doc/migration.md)：旧目录迁移与特性状态。
 
 ## 许可证

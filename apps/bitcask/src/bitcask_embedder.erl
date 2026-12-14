@@ -1,41 +1,37 @@
 %% -------------------------------------------------------------------
 %% bitcask_embedder:
-%%   Embedder 框架门面 — 运行时构建上下文，支持多 provider。
+%%   Embedder 契约 + 门面 — provider behaviour、上下文类型、embed 分派。
 %%
-%%   V3.6 原始设计：behaviour + application env（静态全局配置）。
-%%   当前版本：context-based API，运行时动态配置，多 provider。
+%%   ⚠️ 向量拆分后（bitcask_vector），**本模块是核心里唯一剩下的 embedder 代码**：
+%%   它只定义 provider 要实现的回调、上下文的形状，以及按上下文分派 embed /
+%%   embed_batch。核心（bitcask:open/2 的 {embedder, _}、put 自动 embed、
+%%   search_vector({text,_}) / search_hybrid auto、bitcask_query 的
+%%   vector => {text,_}）只经本模块调用 provider，**不认识任何具体实现**。
 %%
-%%   用法：
+%%   具体 provider 在 bitcask_vector 应用里：
+%%     openai / anthropic          — HTTP 档（bitcask_embedder_openai / _anthropic）
+%%     {custom, bitcask_embedder_llama} — 本地 llama.cpp（priv/bitcask_llama.so）
+%%     {custom, bitcask_embedder_proxy} — 转给 bitcask_embedder_server / 池进程
+%%   核心按**模块名**在运行期解析 openai / anthropic 这两个别名，不在编译期依赖
+%%   bitcask_vector；没装 bitcask_vector 时 new/2 返回
+%%   {error, {provider_unavailable, Provider, Module}}，而不是 undef 崩溃。
+%%   {custom, Mod} 永远可用——自己实现回调的 provider 不需要 bitcask_vector。
+%%
+%%   用法（装了 bitcask_vector 时）：
 %%       {ok, Ctx} = bitcask_embedder:new(openai, #{
 %%           url   => "http://localhost:8080/v1/embeddings",
 %%           model => <<"qwen3-embedding">>,
 %%           dim        => 2560,           %% 模型原生维度
-%%           vector_dim => 1024,           %% 可选 MRL 截断维度（≤dim；缺省=dim）
-%%           max_input_bytes    => 32768,  %% 可选；默认 32768
-%%           timeout_ms         => 30000,  %% 可选；默认 30000
-%%           connect_timeout_ms => 5000    %% 可选；默认 5000
+%%           vector_dim => 1024            %% 可选 MRL 截断维度（≤dim；缺省=dim）
 %%       }),
 %%       {ok, Vec} = bitcask_embedder:embed(Ctx, <<"hello">>),
 %%       Dim       = bitcask_embedder:dim(Ctx),         %% 原生维度
 %%       VDim      = bitcask_embedder:vector_dim(Ctx).  %% 落库维度
 %%
-%%   各内置 provider（openai/anthropic）通用可选项（均为正整数，缺省用默认
-%%   值，非正整数 → {error,{bad_opt,Key}}）：
-%%     dim — 模型原生输出维度（provider 默认：openai 2560 / anthropic 4096）。
-%%     vector_dim（默认 = dim）— MRL 截断后的落库/检索维度，须 ≤ dim。与 dim
-%%       不一致时 embed 请求带 dimensions=>vector_dim，由服务端按 MRL 截断+重归一。
-%%     max_input_bytes（默认 32768）— embed 前对输入做字节级保守截断的上限。
-%%       模型上下文有 token 上限，超长输入端点会报错/截断，故在客户端先按
-%%       字节裁剩（UTF-8 下字节数 ≤ N ⟹ token 数 ≤ N）。
-%%     timeout_ms（默认 30000）— 单次 embedding 请求的总超时（毫秒）。
-%%     connect_timeout_ms（默认 5000）— 建连超时（毫秒）。
+%%   各 provider 的配置项见 bitcask_vector 的文档（apps/bitcask_vector/README.md）。
 %%
-%%   多 provider：
-%%       bitcask_embedder:new(openai,    #{url => ..., model => ..., dim => ...})
-%%       bitcask_embedder:new(anthropic, #{url => ..., model => ..., dim => ...})
-%%       bitcask_embedder:new({custom, my_mod}, #{...})
-%%
-%%   自定义 provider：实现 init/1 + embed/2，通过 {custom, Module} 注册。
+%%   自定义 provider：实现 init/1 + embed/2（embed_batch/2 可选），通过
+%%   {custom, Module} 注册。
 %%
 %%   Vec 格式 = f32 LE 二进制（Dim×4 字节），与 NIF 跨界 / DocValue
 %%   存储格式一致。
@@ -86,15 +82,32 @@
 %% -------------------------------------------------------------------
 %% Framework: 构建 provider 上下文
 %% -------------------------------------------------------------------
+%%
+%% Provider → 实现模块：openai / anthropic 是 bitcask_vector 里两个 HTTP 模块的别名，
+%% {custom, Mod} 就是 Mod 本身。模块在运行期按名字加载（code:ensure_loaded/1），
+%% 加载不到 → {error, {provider_unavailable, Provider, Module}}：没把 bitcask_vector
+%% 加进依赖时给一个说得清的错，而不是 undef 崩溃。
+%% -------------------------------------------------------------------
 -spec new(Provider, Opts) -> {ok, ctx()} | {error, term()}
     when Provider :: openai | anthropic | {custom, module()},
          Opts    :: map().
-new(openai, Opts) ->
-    bitcask_embedder_openai:init(Opts);
-new(anthropic, Opts) ->
-    bitcask_embedder_anthropic:init(Opts);
-new({custom, Module}, Opts) when is_atom(Module) ->
-    Module:init(Opts).
+new(Provider, Opts) ->
+    case provider_module(Provider) of
+        {ok, Module} ->
+            case code:ensure_loaded(Module) of
+                {module, Module} -> Module:init(Opts);
+                {error, _}       -> {error, {provider_unavailable, Provider, Module}}
+            end;
+        error ->
+            {error, {bad_provider, Provider}}
+    end.
+
+%% 别名表。⚠️ 只放 bitcask_vector 里**稳定的公开模块名**——它们是核心与 bitcask_vector
+%% 之间唯一的「按名字」约定（见 doc/api-zh.md 的 embedder 一节）。
+provider_module(openai)                              -> {ok, bitcask_embedder_openai};
+provider_module(anthropic)                           -> {ok, bitcask_embedder_anthropic};
+provider_module({custom, Module}) when is_atom(Module) -> {ok, Module};
+provider_module(_)                                   -> error.
 
 %% -------------------------------------------------------------------
 %% Framework: 使用上下文 embed

@@ -1,27 +1,31 @@
 # ---------------------------------------------------------------------------
 # bitcask_llama — 本地嵌入 NIF（priv/bitcask_llama.so）
 #
-# 只在根 CMakeLists 的 BITCASK_WITH_LLAMA=ON 时被 add_subdirectory 引入，
-# 前提是顶层已经做过 add_subdirectory(third_party/llama.cpp)，即 llama /
-# ggml-base / ggml-cpu-* 这些 target 已存在。选项在顶层设，不在这里。
+# 由 apps/bitcask_vector/CMakeLists.txt（bitcask_vector 的顶层工程）引入，前提是
+# 顶层已经做过 add_subdirectory(third_party/llama.cpp)，即 llama / ggml-base /
+# ggml-cpu-* 这些 target 已存在。选项在顶层设，不在这里。
+#
+# 向量拆分前本文件在 apps/bitcask/cpp/llama，与核心 NIF 同一个 CMake 工程；下面
+# 「为什么是第二个 .so」的理由拆分后依然成立（现在连构建树都分开了）。
 #
 # ─── 为什么是**第二个** .so，而不是并进 bitcask_cpp.so ────────────────────
 #
 # (甲) 依赖面。ggml 一带就是 ggml-base + 十几个 CPU 变体 + llama，几十 MB、
-#      分钟级编译。核心 KV/检索 NIF 不该被它绑架——BITCASK_WITH_LLAMA=OFF 时
-#      bitcask_cpp.so 与从前一字不差。
+#      分钟级编译。核心 KV/检索 NIF 不该被它绑架——拆分后核心应用根本不知道
+#      llama.cpp 的存在。
 #
 # (乙) 崩溃面。ggml 的 GGML_ASSERT 是 abort()，在 BEAM 里就是整个 node 连同
 #      所有打开的 cask 一起没。分成两个 .so **不能**隔离这一点（同进程），但
 #      至少让"谁把 node 干掉的"在 backtrace 里一眼可辨，也让不需要嵌入的部署
-#      根本不加载这段代码。真要进程级隔离只能上 port，那是另一个决定。
+#      根本不加载这段代码（不依赖 bitcask_vector 就连 beam 都不加载）。真要进程级
+#      隔离只能上 port，那是另一个决定。
 #
 # ─── 这个 target 比 bitcask_cpp 多出来的两件事 ───────────────────────────
 #
 # (丙) **它不是自包含的。** GGML_BACKEND_DL 要求 ggml-base 是**共享库**，运行时
 #      dlopen 进来的变体要回头解析它的注册表符号。于是 priv/ 下会平铺出
 #      libggml-base.so / libllama.so / libggml-cpu-*.so 一组，靠 $ORIGIN 找到
-#      彼此。这是本仓库第一次出现「NIF 依赖同目录另一个动态库」。
+#      彼此（priv/ 是 bitcask_vector 的 priv，不是核心 bitcask 的）。
 #
 #      平铺进 priv/ 而不是 priv/llama/ 的理由：shim 用
 #      `ggml_backend_load_all_from_path(priv_dir)`，只搜那**一个**目录。
@@ -45,12 +49,12 @@
 
 if(NOT TARGET llama)
     message(FATAL_ERROR
-        "target `llama` not found. cpp/llama requires the top-level CMakeLists "
+        "target `llama` not found. cpp/llama requires apps/bitcask_vector/CMakeLists.txt "
         "to have run add_subdirectory(third_party/llama.cpp) first.")
 endif()
 
 if(NOT Erlang_INCLUDE_DIR)
-    message(FATAL_ERROR "BITCASK_WITH_LLAMA=ON 但没找到 Erlang 头文件；NIF 无法构建。")
+    message(FATAL_ERROR "没找到 Erlang 头文件（erl_nif.h）；bitcask_llama NIF 无法构建。")
 endif()
 
 add_library(bitcask_llama SHARED nif_llama.cpp)
@@ -222,7 +226,7 @@ message(STATUS "bitcask_llama: ${_llama_n} vendored ggml/llama shared libs -> pr
 # ---------------------------------------------------------------------------
 # CUDA 运行时库也平铺进 priv/
 #
-# 为什么要做这件事：GGML_STATIC 与 BUILD_SHARED_LIBS=ON 冲突（根 CMakeLists 里
+# 为什么要做这件事：GGML_STATIC 与 BUILD_SHARED_LIBS=ON 冲突（顶层 CMakeLists 里
 # 论证过），所以 libggml-cuda.so 是**动态**链 cudart / cublas / cublasLt 的。
 # 不带上它们的话，部署到一台只装了驱动、没装 CUDA Toolkit 的机器上，表现是
 # dlopen libggml-cuda.so 失败 —— 而 ggml 对后端加载失败是**容忍**的（

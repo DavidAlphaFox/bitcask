@@ -34,7 +34,7 @@
 %%
 %%   === 用 ===
 %%
-%%       {bitcask, [{embedder,
+%%       {bitcask_vector, [{embedder,
 %%           #{name      => my_embedder,
 %%             provider  => {custom, bitcask_embedder_llama},
 %%             instances => [0, 1, 2, 3],        %% 4 卡，各一个 instance
@@ -82,7 +82,7 @@
 %%   这是**故意没有改成并行/懒加载**的：那样 worker 的启动失败会绕过
 %%   supervisor 的启动期检查，退化成"起来了但随后反复重启"，而
 %%   「配了 embedder 却起不来就让 application 死」这条策略正是靠启动期同步失败
-%%   才成立的（见 bitcask_sup 的头注释）。用容量换确定性。
+%%   才成立的（见 bitcask_vector_sup 的头注释）。用容量换确定性。
 %% -------------------------------------------------------------------
 -module(bitcask_embedder_pool).
 
@@ -279,7 +279,7 @@ worker_name(Pool, Idx) ->
 %%    persistent_term 的写入代价（一次全局 GC 扫描）只付一次。
 %%
 %% ⚠️ 池必须**按注册名**引用。传 pid 会得到 not_a_pool —— worker 的稳定名字由池名
-%%    派生，没有名字就没有池。bitcask_sup 在 instances 在场时强制要求 name。
+%%    派生，没有名字就没有池。bitcask_vector_sup 在 instances 在场时强制要求 name。
 -spec workers(atom() | pid()) -> {ok, [atom()]} | {error, term()}.
 workers(Pool) when is_atom(Pool) ->
     %% 先看池进程是否活着：persistent_term 里可能留着已死池的残余。

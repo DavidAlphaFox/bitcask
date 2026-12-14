@@ -2,11 +2,13 @@
 deps/*
 ebin
 apps/bitcask/priv/*.so
-# vendored ggml/llama runtime libs flattened into priv/ by the opt-in
-# BITCASK_WITH_LLAMA build. They carry SONAME suffixes (libggml-base.so.0,
-# libllama.so.0.0.1, ...) which `priv/*.so` above does NOT match.
+# Leftovers of pre-split opt-in llama builds (SONAME-suffixed libggml/libllama).
 apps/bitcask/priv/*.so.*
 apps/bitcask/priv/dict/
+# bitcask_vector: priv/ only ever holds build output of the opt-in
+# BITCASK_WITH_LLAMA build -- bitcask_llama.so plus the vendored ggml/llama
+# (and CUDA runtime) libs flattened next to it, many with SONAME suffixes.
+apps/bitcask_vector/priv/
 *.o
 *.beam
 *~

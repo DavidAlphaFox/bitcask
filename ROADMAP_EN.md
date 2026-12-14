@@ -6,6 +6,17 @@ Legend: ✅ committed (will do) · ⚠️ candidate (gated by measurement).
 
 ---
 
+## 16.0.0 shipped
+
+### Vector generation split into the bitcask_vector application + llama.cpp v1.1.1 ✅
+
+The embedding providers (openai / anthropic HTTP, local llama), embedder processes / pools, the local embedding NIF and the llama.cpp
+submodule move from the core to `apps/bitcask_vector/` (a separate OTP application with its own CMake project); the core keeps only the
+embedder contract `bitcask_embedder`, the `{embedder, _}` option is unchanged, and openai / anthropic / process references are resolved by
+module name at run time. Vector storage and search (HNSW / IVF-RaBitQ / DiskANN, `search_vector` / `search_hybrid`, Cypher's `embedding`)
+are engine capabilities and stay in the core. llama.cpp moves with the application and is bumped v1.0.0 → v1.1.1 (the NIF uses
+`llama_batch_ext` + `llama_process`). libbitcask is already at the latest upstream 15.0.0; no upgrade needed. Details in TASK.md C3.
+
 ## 15.2.0 shipped
 
 ### bitcask_sag: paper preset with a real judge ✅

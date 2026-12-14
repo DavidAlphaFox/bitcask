@@ -19,6 +19,10 @@ load_common() ->
             io:format("bitcask 未构建：先在仓库根目录跑 `rebar3 compile`~n"),
             halt(1)
     end,
+    %% {embedder, {openai, _}} 的实现随向量拆分挪到了 bitcask_vector（同一个 umbrella）。
+    VecEbin = filename:join([Dir, "..", "..", "..", "_build", "default", "lib",
+                             "bitcask_vector", "ebin"]),
+    _ = code:add_pathz(VecEbin),
     Src = filename:join(Dir, "wiki_common.erl"),
     {ok, Mod, Bin} = compile:file(Src, [binary, report]),
     {module, Mod} = code:load_binary(Mod, Src, Bin),

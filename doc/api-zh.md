@@ -2,8 +2,9 @@
 
 English version: [`api-en.md`](api-en.md)。
 
-除特别说明外，公开函数都在 `bitcask` 模块；embedder 辅助函数在
-`bitcask_embedder` 模块。
+除特别说明外，公开函数都在 `bitcask` 模块；embedder 契约与辅助函数在
+`bitcask_embedder` 模块。具体的 embedding provider（openai / anthropic、本地 llama）与
+embedder 进程 / 池在独立应用 **`bitcask_vector`**（见 [`apps/bitcask_vector/README.md`](../apps/bitcask_vector/README.md)）。
 
 ## 句柄模型与模式
 
@@ -73,8 +74,8 @@ BCOK v2 run（内嵌 bloom + 块 LRU，冷 get ≤2 次 pread）；`fold`/`range
 
 | 选项 | 含义 | 限制 |
 |------|------|------|
-| `{embedder, {Provider, Cfg}}` | open 内部经 `bitcask_embedder:new(Provider, Cfg)` 建 ctx，并自动用 embedder 的 `vector_dim` 作为集合维度；启用 `put`/查询的自动 embed。ctx **本句柄独占**。 | `Provider = openai \| anthropic \| {custom, Mod}`；`Cfg` 是 map。预建 ctx map 会被**拒绝**（`{error, {bad_embedder, _}}`）。在场时 `{vector_dim, N}` 由 embedder 接管。 |
-| `{embedder, ServerRef}` | **有状态 provider（本地模型）走这条。** 一个 [`bitcask_embedder_server`](../src/bitcask_embedder_server.erl) 进程；行为同上，但 provider 状态归那个进程：**多 cask 共用一份**，生命周期跟着进程走（`terminate/2` 释放）。进程一般由 `bitcask_sup` 按 application env `{embedder, #{name, provider, config}}` 启动。⚠️ HTTP 档**不要**放进来（无状态、该并发，进程会把吞吐锁成一条链）。 | `ServerRef = pid() \| 注册名 \| {global,_} \| {via,M,N}`。进程未起 → `{error, {embedder_not_running, Ref}}`；运行中挂掉 → `put` 得 `{error, {embedder_not_running,_}}`，**不会**带走调用方。⚠️ env 配了却起不来 → 整个 application 起不来，`open` 返回 `{error, {bitcask_app_start_failed,_}}`（有意如此）。见 [`doc/local-embedding-zh.md`](local-embedding-zh.md)。 |
+| `{embedder, {Provider, Cfg}}` | open 内部经 `bitcask_embedder:new(Provider, Cfg)` 建 ctx（`openai` / `anthropic` 的实现在 `bitcask_vector`，没装 → `{error, {provider_unavailable, Provider, Module}}`；`{custom, Mod}` 不需要），并自动用 embedder 的 `vector_dim` 作为集合维度；启用 `put`/查询的自动 embed。ctx **本句柄独占**。 | `Provider = openai \| anthropic \| {custom, Mod}`；`Cfg` 是 map。预建 ctx map 会被**拒绝**（`{error, {bad_embedder, _}}`）。在场时 `{vector_dim, N}` 由 embedder 接管。 |
+| `{embedder, ServerRef}` | **有状态 provider（本地模型）走这条。** 一个 [`bitcask_embedder_server`](../apps/bitcask_vector/src/bitcask_embedder_server.erl) 进程（`bitcask_vector` 应用）；行为同上，但 provider 状态归那个进程：**多 cask 共用一份**，生命周期跟着进程走（`terminate/2` 释放）。进程一般由 `bitcask_vector_sup` 按 application env `{bitcask_vector, [{embedder, #{name, provider, config}}]}` 启动（拆分前的 `{bitcask, [{embedder, _}]}` 仍认）；open 会先确保 `bitcask_vector` 已启动。⚠️ HTTP 档**不要**放进来（无状态、该并发，进程会把吞吐锁成一条链）。 | `ServerRef = pid() \| 注册名 \| {global,_} \| {via,M,N}`。进程未起 → `{error, {embedder_not_running, Ref}}`；运行中挂掉 → `put` 得 `{error, {embedder_not_running,_}}`，**不会**带走调用方。⚠️ env 配了却起不来 → `bitcask_vector` 起不来，`open` 返回 `{error, {bitcask_vector_app_start_failed,_}}`（有意如此）。见 [`local-embedding-zh.md`](../apps/bitcask_vector/doc/local-embedding-zh.md)。 |
 | `{vector_dim, N}` | 向量维度——仅手动向量路径（不配 embedder）需要 | `N > 0`；重开须与磁盘 meta 一致 |
 | `{vector_metric, M}` | 距离/相似度度量——见下 | `cosine`（默认）\| `l2` \| `dot`；**创建时固定**（重开换度量 → `mode_mismatch`） |
 | `{vector_engine, E}` | v4.0.0：向量引擎——`hnsw`（内存图，≤ 数 M 向量档）\| `ivfrq`（IVF-RaBitQ 磁盘档，10M-100M 推荐）\| `diskann`（Vamana 图，**实验性**） | 默认 `hnsw`；**建库时固定**并持久化进 `bitcask.meta`（重开不符 → `mode_mismatch`）；磁盘档引擎要求 `cosine`/`dot`（`l2` → `{error, _}`）；离线切换用 libbitcask 的 `vec_engine_migrate` 工具 |
@@ -652,15 +653,24 @@ ok = bitcask_query:drop_index(H, <<"year">>).
 
 ## Embedder API（`bitcask_embedder`）
 
+`bitcask_embedder` 是**核心里的契约**：provider behaviour（`init/1`、`embed/2`，可选 `embed_batch/2`）、
+上下文 map `#{module, config, dim, vector_dim}` 与按上下文分派。`openai` / `anthropic` 两个别名在运行期按模块名
+解析到 `bitcask_vector` 里的 `bitcask_embedder_openai` / `bitcask_embedder_anthropic`——核心编译期不依赖 `bitcask_vector`。
+
 ### `new(Provider, Cfg) -> {ok, Ctx} | {error, Reason}`
 `Provider = openai | anthropic | {custom, Module}`。构建上下文。（用推荐的
-`{embedder, {Provider, Cfg}}` open 选项时无需自己调——open 会调。）
+`{embedder, {Provider, Cfg}}` open 选项时无需自己调——open 会调。）实现模块加载不到 →
+`{error, {provider_unavailable, Provider, Module}}`（多半是没把 `bitcask_vector` 加进依赖）；`Provider` 形状不对 →
+`{error, {bad_provider, Provider}}`。
+
+### `embed_batch(Ctx, [Text]) -> {ok, [{ok, VecBin} | {error, Reason}]} | {error, Reason}`
+逐条结果、顺序与输入一致；provider 没实现 `embed_batch/2` 时退化成逐条 `embed/2`。
 
 ### `embed(Ctx, Text) -> {ok, VecBin} | {error, Reason}`
 ### `dim(Ctx) -> pos_integer()` —— 模型**原生**维度
 ### `vector_dim(Ctx) -> pos_integer()` —— **落库/检索**维度（MRL 目标；默认 = `dim`）
 
-**Provider 配置（`Cfg`）**——正整数类选项会校验，非法 → `{error, {bad_opt, Key}}`：
+**HTTP provider 配置（`Cfg`，`bitcask_vector` 的 openai / anthropic）**——正整数类选项会校验，非法 → `{error, {bad_opt, Key}}`：
 
 | 键 | 含义 | 默认 |
 |----|------|------|

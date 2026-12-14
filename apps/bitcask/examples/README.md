@@ -20,7 +20,10 @@ put 自动 embed 正文导语。
 ## 前置条件
 
 1. **构建**：仓库根目录执行 `rebar3 compile`（产出
-   `_build/default/lib/bitcask/ebin` 与 `apps/bitcask/priv/bitcask_cpp.so`）。
+   `_build/default/lib/bitcask/ebin` 与 `apps/bitcask/priv/bitcask_cpp.so`；
+   `{embedder, {openai, _}}` 的实现在 `_build/default/lib/bitcask_vector/ebin`——向量生成
+   已拆为独立应用 `apps/bitcask_vector/`，同一次 `rebar3 compile` 一起编，脚本两个都加进
+   code path）。
 2. **embedding 服务**：任意 OpenAI 兼容的 `/v1/embeddings` 端点
    （vLLM / llama.cpp server / OpenAI 等均可）。
 3. **Wikipedia dump**：`pages-articles` XML（从

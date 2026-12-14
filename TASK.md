@@ -693,6 +693,40 @@ submodule 升至 v3.0.0（三套版本号统一，`SOVERSION` 1 → 3）；本�
 
 ---
 
+## C3 — 向量生成拆为独立应用 bitcask_vector + llama.cpp v1.0.0 → v1.1.1（16.0.0）
+
+背景（仓主 2026-12-13 定）：升级到最新的 libbitcask；vector 部分剥离到独立项目，内置的 llama.cpp 跟随这个项目并升到最新版本。
+
+**分界**：「vector 部分」= **向量生成**（embedding provider、embedder 进程 / 池、本地 llama.cpp NIF 与子模块）。向量**存储与检索**
+（libbitcask 的 HNSW / IVF-RaBitQ / DiskANN 引擎、`{vector_dim, N}` 等打开选项、`search_vector` / `vector_rank` / `search_hybrid`、
+`bitcask_query` 的 `vector`、Cypher 的 `embedding` 属性与 `<=>`）是引擎能力，操作的是核心 NIF 的 cask 资源（另一个 .so 拿不到），
+`bitcask_cypher` / `graphdb_model` 也在用，留在核心。形态照 C0 / C2 的先例做成同仓库的独立 OTP 应用 `apps/bitcask_vector/`
+（自带 rebar.config、CMake 工程、子模块、文档），要挪成单独的仓库只是搬目录 + 改依赖。
+
+**libbitcask**：已是上游最新——`git ls-remote` 上游 `main` = tag `15.0.0` = `810b9c2`，本仓库子模块就钉在它（M33）。本轮不动。
+
+| 编号 | 任务 | 状态 |
+|---|---|---|
+| **C3-1** | 新应用 `apps/bitcask_vector/`：`bitcask_vector.app.src`（依赖 kernel、stdlib、bitcask；env `embedder`）、`bitcask_vector_app`、`bitcask_vector_sup`（env 配的 embedder 进程 / 池，env 未配时退回读旧位置 `{bitcask, [{embedder, _}]}` 并打 warning）；搬入 `bitcask_embedder_{openai,anthropic,llama,server,pool,proxy,util}`、`bitcask_llama_nifs`（模块名不变；NIF 改从 `priv_dir(bitcask_vector)` 加载）、`cpp/llama/`、`scripts/detect-llama-backends.sh`、`doc/local-embedding-{zh,en}.md`。 | ✅ |
+| **C3-2** | 核心断开：`bitcask_embedder` 留作**契约**（behaviour + 上下文 + 分派），`new/2` 的 `openai` / `anthropic` 改为运行期按模块名解析（`code:ensure_loaded`），解析不到 → `{error, {provider_unavailable, Provider, Module}}`、形状不对 → `{error, {bad_provider, _}}`；`bitcask_sup` 去掉 embedder child、`bitcask.app.src` 去掉 env `embedder`；`bitcask_embedder_proxy:init/1` 先 `ensure_all_started(bitcask_vector)`（起不来 → `{error, {bitcask_vector_app_start_failed, _}}`），保住「配了模型却起不来要当场报」。`bitcask:open/2` 的 `{embedder, _}` 三种写法与自动 embed 行为不变。 | ✅ |
+| **C3-3** | 构建：核心 rebar.config 去掉 llama 的两个 hook 与 `BITCASK_WITH_LLAMA` 配置项（旧缓存里是 ON 时 `-U` 重配一次），核心 CMake 去掉 llama 一节；`bitcask_vector` 自带 CMake 工程（构建树 `_build/cmake-vector`，同一个开关 `BITCASK_WITH_LLAMA=1`，新增环境变量 `BITCASK_LLAMA_CUDA` / `BITCASK_LLAMA_VULKAN` 透传）；子模块在 `apps/bitcask_vector/third_party/llama.cpp`（2026-12-14 已 `git mv`，见 C3 落地记录）。`.gitignore`、`Makefile distclean`、示例 escript（加 `bitcask_vector` 的 ebin）随之改。 | ✅ |
+| **C3-4** | llama.cpp v1.0.0 → **v1.1.1**（`1579b02`）：NIF 前向改 `llama_batch_ext` + `llama_process`（旧批接口上游已 DEPRECATED），去掉废弃的 `LLAMA_CURL`、显式 `LLAMA_CONNECT=OFF`。明细见 `apps/bitcask_vector/TASK.md` L1。 | ✅ |
+| **C3-5** | 测试：`bitcask_embedder_server_tests` / `_util_tests` / `bitcask_llama_tests` 搬到新应用；app env 那组改测 `bitcask_vector` / `bitcask_vector_sup`，新增「旧 env 位置仍起」「按名字 open 会拉起 bitcask_vector」两例，「配错要当场报」改为断言 `bitcask_vector_app_start_failed`；put_docs 的 embed_batch 两例留在核心（新文件 `bitcask_embed_batch_tests`，并加 provider 解析三例）；真实端点手动用例挪到 `bitcask_vector_live_tests`。 | ✅ |
+| **C3-6** | 文档：新应用 README / CHANGELOG（中英）/ TASK；根 README（中英）、CHANGELOG（中英）`[Unreleased]`、ROADMAP（中英）、`doc/api-{zh,en}.md` 的 embedder 一节、`doc/capabilities-zh.md`、`doc/USAGE.md`、示例 README 指到新位置。 | ✅ |
+| **C3-7** | 发版记录（2026-12-14 用户定版本 **16.0.0**）：`vsn` 15.2.0 → 16.0.0（`bitcask`、`bitcask_cypher`、`bitcask_sag`、`bitcask_vector` 四个应用同版）；CHANGELOG（根、`bitcask_vector`、`bitcask_cypher`、`bitcask_sag`，中英）`[Unreleased]` → `[16.0.0] — 2026-12-14`（后两个记「本应用无变化」）；ROADMAP（中英）「未发版」→ 16.0.0；README（中英）安装示例加 `bitcask_vector` 依赖写法、中文版 tag 16.0.0，README_EN 版本列表与路线图索引；本地嵌入文档的拆分说明标 16.0.0。 | ✅ |
+
+### C3 落地记录
+
+- 验证（2026-12-13，.13）：全量 `rebar3 eunit` **782/782**（拆分前 777；+3 provider 解析、+2 app env，put_docs 两例挪到核心）；
+  `BITCASK_WITH_LLAMA=1` 构建 llama.cpp v1.1.1（14 个 CPU 变体 + Vulkan，CUDA 无 Toolkit 按 AUTO 跳过；NIF 零告警）后
+  `BITCASK_TEST_GGUF=…/Qwen3-Embedding-0.6B-Q8_0.gguf rebar3 eunit --module=bitcask_llama_tests` **25/25**（含近义句语义自检，新批接口出的向量对）；
+  `rebar3 as prod compile`、`rebar3 do xref, dialyzer` 干净；`BITCASK_WITH_LLAMA=1 rebar3 compile` 稳态不重配、只做空构建。
+- 第一次全量 eunit 与 llama 全量编译并行跑时 `bitcask_cypher_write_tests:write_vertex_cap_test` 超时（锁等待，满核负载），空载重跑通过，与本轮改动无关。
+- 子模块挪位：2026-12-14 已 `git mv third_party/llama.cpp apps/bitcask_vector/third_party/llama.cpp` 并 checkout v1.1.1（`1579b02`），
+  `.gitmodules` 的 `path` / `branch` 随之改，`.gitmodules` 与 gitlink 已暂存；submodule 名字仍是 `third_party/llama.cpp`。版本号 2026-12-14 用户定 **16.0.0**（见 C3-7）。
+
+---
+
 ## M36 — bitcask_sag 论文档墙钟预算缺省不限 + 评估用 System One 打分器（15.2.0）
 
 > 接真打分器（本地 Laya，System One 协议）跑 MuSiQue 时发现：论文档继承紧凑档的 `budget_ms => 20000`，真打分器第一轮 100 次判定就要 30 秒左右，

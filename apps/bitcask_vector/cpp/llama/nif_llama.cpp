@@ -818,7 +818,7 @@ ERL_NIF_TERM nif_model_load(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         cp.n_seq_max  = static_cast<uint32_t>(batch_size);
         cp.n_ctx      = static_cast<uint32_t>(use_ctx) * static_cast<uint32_t>(batch_size);
         // ⚠️ n_batch/n_ubatch 必须容得下**一次 decode 的全部 token**（批量时是
-        //    所有序列之和），否则 llama_encode/decode 会拒绝整条 batch
+        //    所有序列之和），否则 llama_process 会拒绝整条 batch（llama_batch_ext 的容量就是 n_batch）
         //    （返回负值，不是截断）。
         cp.n_batch    = cp.n_ctx;
         cp.n_ubatch   = cp.n_ctx;
@@ -1060,6 +1060,63 @@ ERL_NIF_TERM nif_tokenize_count(ErlNifEnv* env, int argc, const ERL_NIF_TERM arg
 // 调用方以为整段都被嵌入了，而那正是"检索质量莫名其妙变差"的一个来源。
 // Truncate=true 时截断并在返回值里**说出来**（三元组），调用方能记日志。
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 前向：llama.cpp v1.1 的批接口（llama_batch_ext + llama_process）。
+//
+// v1.1.0 起 llama_batch / llama_batch_init / llama_decode / llama_encode 标为
+// DEPRECATED。新接口的差别（对嵌入这条路）：
+//   * llama_batch_ext_init(ctx) 按 context 建批，容量 = llama_n_batch(ctx)、序列号
+//     上限 = llama_n_seq_max(ctx)——正好是下面切块用的两个上限（n_batch /
+//     batch_size），所以「切块是必须的」那条约束不变，超了 add_token 返回 -1；
+//   * 位置不再自动填：add_token 之后必须 llama_batch_ext_set_pos。文本 token 只读
+//     一个位置（M-RoPE 的多位置只对 embedding 条目），每条序列各自从 0 开始；
+//   * 输出标记 set_output_embd（旧接口的 logits[i] = 1）；池化模型要每个位置都参与；
+//   * llama_process(ctx, ENCODE | DECODE, batch) 的返回值语义与 llama_decode 相同。
+// ---------------------------------------------------------------------------
+struct BatchExt {
+    llama_batch_ext* b = nullptr;
+    explicit BatchExt(llama_context* ctx) : b(llama_batch_ext_init(ctx)) {}
+    ~BatchExt() { if (b) llama_batch_ext_free(b); }
+    BatchExt(const BatchExt&) = delete;
+    BatchExt& operator=(const BatchExt&) = delete;
+};
+
+// 把一条序列的 token 追加进批；失败（批满 / 非法 token / 非法序列号）返回 false。
+static bool batch_add_sequence(llama_batch_ext* b, const std::vector<llama_token>& tv,
+                               llama_seq_id seq, std::string& err) {
+    for (size_t k = 0; k < tv.size(); k++) {
+        const int32_t idx = llama_batch_ext_add_token(b, seq, tv[k]);
+        if (idx < 0) {
+            err = "llama_batch_ext_add_token returned " + std::to_string(idx) +
+                  " (-1 batch full, -2 invalid token, -3 invalid seq id)";
+            return false;
+        }
+        const llama_pos pos = static_cast<llama_pos>(k);
+        if (!llama_batch_ext_set_pos(b, idx, &pos) ||
+            !llama_batch_ext_set_output_embd(b, idx, true)) {
+            err = "llama_batch_ext_set_pos / set_output_embd failed at index " + std::to_string(idx);
+            return false;
+        }
+    }
+    return true;
+}
+
+// 跑一次前向；失败时 err 里是 llama 日志里截到的原因，或「llama_process(...) returned rc」。
+static bool run_forward(ModelRes* r, llama_batch_ext* b, std::string& err) {
+    err_clear();
+    const int32_t rc = llama_process(r->ctx,
+                                     r->has_encoder ? LLAMA_PROCESS_TYPE_ENCODE
+                                                    : LLAMA_PROCESS_TYPE_DECODE,
+                                     b);
+    if (rc == 0) return true;
+    err = err_get();
+    if (err.empty()) {
+        err = std::string("llama_process(") + (r->has_encoder ? "ENCODE" : "DECODE") +
+              ") returned " + std::to_string(rc);
+    }
+    return false;
+}
+
 ERL_NIF_TERM nif_embed(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     if (argc != 4) return enif_make_badarg(env);
     ModelRes* r = get_model(env, argv[0]);
@@ -1098,35 +1155,14 @@ ERL_NIF_TERM nif_embed(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     // 每次嵌入都是独立的一条，不能让上一次的状态留下来。
     llama_memory_clear(llama_get_memory(r->ctx), true);
 
-    const int32_t n = static_cast<int32_t>(toks.size());
-    llama_batch batch = llama_batch_init(n, 0, 1);
-    if (!batch.token || !batch.pos || !batch.n_seq_id || !batch.seq_id || !batch.logits) {
-        // llama_batch_init 自己不查 malloc 的返回值，所以这条基本只在极端 OOM
-        // 下成立。free 掉已经分到的那几块再走——llama_batch_free 对 NULL 是安全的。
-        llama_batch_free(batch);
+    std::string ferr;
+    try {
+        BatchExt batch(r->ctx);
+        if (!batch.b) return mk_err(env, "batch_alloc_failed");
+        if (!batch_add_sequence(batch.b, toks, 0, ferr)) return mk_err_msg(env, "batch_failed", ferr);
+        if (!run_forward(r, batch.b, ferr)) return mk_err_msg(env, "forward_failed", ferr);
+    } catch (const std::bad_alloc&) {
         return mk_err(env, "batch_alloc_failed");
-    }
-    for (int32_t i = 0; i < n; i++) {
-        batch.token[i]     = toks[static_cast<size_t>(i)];
-        batch.pos[i]       = i;
-        batch.n_seq_id[i]  = 1;
-        batch.seq_id[i][0] = 0;
-        // 池化模型要每个位置都参与输出，具体怎么归约由 pooling_type 决定。
-        batch.logits[i]    = 1;
-    }
-    batch.n_tokens = n;
-
-    err_clear();
-    const int32_t rc = r->has_encoder ? llama_encode(r->ctx, batch)
-                                      : llama_decode(r->ctx, batch);
-    llama_batch_free(batch);
-    if (rc != 0) {
-        std::string d = err_get();
-        if (d.empty()) {
-            d = std::string(r->has_encoder ? "llama_encode" : "llama_decode") +
-                " returned " + std::to_string(rc);
-        }
-        return mk_err_msg(env, "forward_failed", d);
     }
 
     // (乙) 这里的 NULL 是那条失败链的末端。加载时已经拒过 NONE，走到这里还
@@ -1184,7 +1220,7 @@ ERL_NIF_TERM nif_embed(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
 //
 // 调用方可以一次丢进任意多条，这里按两个上限自动切块：
 //   * 序列数 <= batch_size（llama 的 n_seq_max，建 context 时定死）
-//   * token 总数 <= n_batch（超了 llama_decode 会**拒绝整块**，返回负值）
+//   * token 总数 <= n_batch（超了 llama_batch_ext_add_token 返回 -1，旧接口下 llama_decode 会**拒绝整块**）
 // ⚠️ 切块是必须的，不是优化：把 1000 条一次塞进去只会拿到一个负返回值，而那
 //    个负值不会告诉你是因为太多。
 // ---------------------------------------------------------------------------
@@ -1265,41 +1301,27 @@ ERL_NIF_TERM nif_embed_batch(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
         // 每块都是独立的一批，不能让上一块的状态留下来。
         llama_memory_clear(llama_get_memory(r->ctx), true);
 
-        llama_batch batch = llama_batch_init(tok_total, 0, 1);
-        if (!batch.token || !batch.pos || !batch.n_seq_id || !batch.seq_id || !batch.logits) {
-            llama_batch_free(batch);
+        std::string ferr;
+        bool ok = false;
+        try {
+            BatchExt batch(r->ctx);
+            if (!batch.b) return mk_err(env, "batch_alloc_failed");
+            ok = true;
+            for (size_t slot = 0; ok && slot < slot_of.size(); slot++) {
+                ok = batch_add_sequence(batch.b, toks[slot_of[slot]],
+                                        static_cast<llama_seq_id>(slot), ferr);
+            }
+            if (ok) ok = run_forward(r, batch.b, ferr);
+        } catch (const std::bad_alloc&) {
             return mk_err(env, "batch_alloc_failed");
         }
-        int32_t p = 0;
-        for (size_t slot = 0; slot < slot_of.size(); slot++) {
-            const auto& tv = toks[slot_of[slot]];
-            for (size_t k = 0; k < tv.size(); k++) {
-                batch.token[p]     = tv[k];
-                batch.pos[p]       = static_cast<llama_pos>(k);   // 每条序列各自从 0 开始
-                batch.n_seq_id[p]  = 1;
-                batch.seq_id[p][0] = static_cast<llama_seq_id>(slot);
-                batch.logits[p]    = 1;   // 池化要每个位置都参与
-                p++;
-            }
-        }
-        batch.n_tokens = p;
 
-        err_clear();
-        const int32_t rc = r->has_encoder ? llama_encode(r->ctx, batch)
-                                          : llama_decode(r->ctx, batch);
-        llama_batch_free(batch);
-
-        if (rc != 0) {
+        if (!ok) {
             // ⚠️ 整块失败只让**这一块**的条目失败，别的块照跑 —— 与逐条结果
             //    同一个理由。
-            std::string d = err_get();
-            if (d.empty()) {
-                d = std::string(r->has_encoder ? "llama_encode" : "llama_decode") +
-                    " returned " + std::to_string(rc);
-            }
-            for (size_t slot : slot_of) {
-                results[slot] = mk_err_msg(env, "forward_failed", d);
-                done[slot] = true;
+            for (size_t idx : slot_of) {
+                results[idx] = mk_err_msg(env, "forward_failed", ferr);
+                done[idx] = true;
             }
             continue;
         }

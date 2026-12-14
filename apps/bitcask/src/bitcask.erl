@@ -149,6 +149,10 @@ open(Dirname) -> open(Dirname, []).
 %%                            整读段目录的 I/O（大库冷启动用）。仅索引模式生效
 %%
 %%   向量模式选项：
+%%     ⚠️ 向量拆分后，openai / anthropic、本地 llama 与 embedder 进程（ServerRef
+%%        那一形）的实现都在 **bitcask_vector** 应用里——要用它们须把 bitcask_vector
+%%        加进依赖；没加时 open 返回 {error, {provider_unavailable, Provider, Mod}}。
+%%        {custom, Mod}（自己实现 bitcask_embedder 回调）不需要 bitcask_vector。
 %%     {embedder, {Provider, Cfg}} — 推荐。Provider = openai | anthropic |
 %%                            {custom, Mod}；Cfg 同 bitcask_embedder:new/2
 %%                            （url/model/dim/vector_dim/max_input_bytes/
@@ -164,6 +168,9 @@ open(Dirname) -> open(Dirname, []).
 %%                            区别是 provider 状态归那个进程：**多个 cask 共用
 %%                            一份**，生命周期跟着进程走（supervisor 关停时
 %%                            terminate/2 释放）。
+%%                            进程归 bitcask_vector：open 会先确保 bitcask_vector
+%%                            应用已启动（env 里配的 embedder 挂在它下面），
+%%                            起不来 → {error, {bitcask_vector_app_start_failed, _}}。
 %%                            ⚠️ 本地模型（bitcask_embedder_llama）应当走这条。
 %%                               {Provider,Cfg} 那条是每 open 一次装一份权重，
 %%                               而 bitcask:close/1 **不会**释放 embedder。
@@ -221,12 +228,13 @@ open(Dirname, Opts) ->
 %% （application:start 在未加载时自己会 load，所以前面也不需要单独的
 %% application:load。）加了
 %% 可选的 embedder child 之后那样做是危险的：application env 里配了嵌入模型
-%% 但路径写错时，bitcask_sup 起不来 → application 起不来 → 而 open 照常返回
-%% 一个句柄。之后所有 put #{text=>...} 都不会有向量，症状要等到检索结果不对
-%% 才浮现，那时候库已经写脏了。
+%% 但路径写错时，sup 起不来 → application 起不来 → 而 open 照常返回一个句柄。
+%% 之后所有 put #{text=>...} 都不会有向量，症状要等到检索结果不对才浮现，那时
+%% 候库已经写脏了。（向量拆分后 embedder child 挪到了 bitcask_vector_sup，同一条
+%% 判断由 bitcask_embedder_proxy:init/1 的 ensure_all_started(bitcask_vector) 守着。）
 %%
-%% 顺带也让"sup 因为别的原因没起来"变得可见——那种情况下 merge 调度器同样
-%% 是缺的，从前一样被吞掉。
+%% 这里守的是"bitcask_sup 因为别的原因没起来"——那种情况下 merge 调度器与事务
+%% locker 是缺的，从前一样被吞掉。
 ensure_app_started() ->
     case application:start(bitcask) of
         ok                              -> ok;

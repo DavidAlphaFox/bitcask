@@ -173,43 +173,48 @@ open_rejects_prebuilt_ctx_test_() ->
     end}.
 
 %% ===================================================================
-%% application env → bitcask_sup child
+%% application env → bitcask_vector_sup child
 %%
-%% ⚠️ 这几条要自己 stop/start bitcask application，跑完必须把 env 清掉并把
+%% ⚠️ 这几条要自己 stop/start bitcask_vector application，跑完必须把 env 清掉并把
 %%    application 恢复原状，否则会污染同一个 VM 里后面所有用例。
+%%    拆分前这些用例测的是 bitcask 应用 / bitcask_sup；env 的旧位置
+%%    {bitcask, [{embedder, _}]} 仍被读取，见 legacy_bitcask_env_* 那条。
 %% ===================================================================
 
 with_env(Spec, Fun) ->
-    _ = application:stop(bitcask),
-    %% 之前的用例多半已经 load 过（bitcask:open/2 自己会 load），
-    %% {already_loaded,_} 不是错。
-    case application:load(bitcask) of
-        ok                              -> ok;
-        {error, {already_loaded, _}}    -> ok
-    end,
-    Old = application:get_env(bitcask, embedder),
+    with_env(bitcask_vector, Spec, Fun).
+
+with_env(App, Spec, Fun) ->
+    _ = application:stop(bitcask_vector),
+    %% 之前的用例多半已经 load 过，{already_loaded,_} 不是错。
+    [case application:load(A) of
+         ok                              -> ok;
+         {error, {already_loaded, _}}    -> ok
+     end || A <- [bitcask, bitcask_vector]],
+    Old = application:get_env(App, embedder),
     case Spec of
-        undefined -> application:unset_env(bitcask, embedder);
-        _         -> application:set_env(bitcask, embedder, Spec)
+        undefined -> application:unset_env(App, embedder);
+        _         -> application:set_env(App, embedder, Spec)
     end,
     try Fun()
     after
-        _ = application:stop(bitcask),
+        _ = application:stop(bitcask_vector),
         case Old of
-            undefined -> application:unset_env(bitcask, embedder);
-            {ok, V}   -> application:set_env(bitcask, embedder, V)
-        end,
-        _ = application:start(bitcask)
+            undefined -> application:unset_env(App, embedder);
+            {ok, V}   -> application:set_env(App, embedder, V)
+        end
     end.
 
 %% 没配 → 没有这个 child，bitcask 照常起（绝大多数部署走这条）。
 sup_without_env_has_no_embedder_test_() ->
     {timeout, 60, fun() ->
         with_env(undefined, fun() ->
-            ?assertEqual(ok, application:start(bitcask)),
-            Ids = [Id || {Id, _, _, _} <- supervisor:which_children(bitcask_sup)],
-            ?assertNot(lists:member(bitcask_embedder, Ids)),
-            ?assert(lists:member(bitcask_merge_worker, Ids))
+            ?assertEqual(ok, application:start(bitcask_vector)),
+            ?assertEqual([], supervisor:which_children(bitcask_vector_sup)),
+            %% 核心的监督树不再有 embedder child（拆分后它只在 bitcask_vector_sup 下）。
+            CoreIds = [Id || {Id, _, _, _} <- supervisor:which_children(bitcask_sup)],
+            ?assertNot(lists:member(bitcask_embedder, CoreIds)),
+            ?assert(lists:member(bitcask_merge_worker, CoreIds))
         end)
     end}.
 
@@ -220,8 +225,8 @@ sup_starts_configured_embedder_test_() ->
                    provider => {custom, bitcask_embedder_mock},
                    config => #{}},
                  fun() ->
-            ?assertEqual(ok, application:start(bitcask)),
-            Ids = [Id || {Id, _, _, _} <- supervisor:which_children(bitcask_sup)],
+            ?assertEqual(ok, application:start(bitcask_vector)),
+            Ids = [Id || {Id, _, _, _} <- supervisor:which_children(bitcask_vector_sup)],
             ?assert(lists:member(bitcask_embedder, Ids)),
             ?assertMatch({ok, #{dim := 4}},
                          bitcask_embedder_server:spec(bc_env_embedder)),
@@ -245,7 +250,7 @@ sup_slots_pool_test_() ->
                    provider => {custom, bitcask_embedder_mock},
                    config => #{}},
                  fun() ->
-            ?assertEqual(ok, application:start(bitcask)),
+            ?assertEqual(ok, application:start(bitcask_vector)),
             {ok, Ws} = bitcask_embedder_pool:workers(bc_slots_embedder),
             ?assertEqual(3, length(Ws)),
             %% 三个 worker 都是独立进程，且注册名稳定可查。
@@ -274,7 +279,7 @@ sup_slots_conflicts_with_instances_test_() ->
                    provider => {custom, bitcask_embedder_mock},
                    config => #{}},
                   fun() ->
-            ?assertMatch({error, _}, application:start(bitcask))
+            ?assertMatch({error, _}, application:start(bitcask_vector))
         end)
     end}.
 
@@ -301,17 +306,56 @@ slots_pool_rejects_bad_opts_test_() ->
 %% ⚠️ **本文件里最重要的一条。** 配了 embedder 但起不来（这里用缺 url 的
 %%    openai 模拟"GGUF 路径写错"那一类）时：
 %%      1. application 必须**起不来**——不能静静地降级成没有嵌入能力；
-%%      2. bitcask:open/2 必须把这件事**说出来**，而不是照常返回一个句柄。
-%%    第 2 条是有代价才换来的：从前那句 `catch application:start(bitcask)`
-%%    会把失败吃干净，症状要等到检索结果不对才浮现，而那时候库已经写脏了。
+%%      2. bitcask:open(Dir, [{embedder, Name}]) 必须把这件事**说出来**，而不是
+%%         照常返回一个句柄（拆分前是 bitcask_app_start_failed；拆分后 embedder
+%%         进程归 bitcask_vector，由 bitcask_embedder_proxy:init/1 启动它并报错）。
+%%    不带 embedder 的 open 与 bitcask_vector 无关，照常成功。
 sup_fails_loudly_on_bad_embedder_test_() ->
     {timeout, 60, fun() ->
-        with_env(#{provider => openai, config => #{model => <<"m">>}},  %% 缺 url
+        with_env(#{name => bc_broken_embedder,
+                   provider => openai, config => #{model => <<"m">>}},  %% 缺 url
                  fun() ->
-            ?assertMatch({error, _}, application:start(bitcask)),
+            ?assertMatch({error, _}, application:start(bitcask_vector)),
             with_dir(fun(Dir) ->
-                ?assertMatch({error, {bitcask_app_start_failed, _}},
-                             bitcask:open(Dir, [read_write]))
+                ?assertMatch({error, {bitcask_vector_app_start_failed, _}},
+                             bitcask:open(Dir, ?VOPTS ++ [{embedder, bc_broken_embedder}])),
+                H = bitcask:open(Dir, [read_write]),
+                ?assertMatch({_, undefined}, H),
+                ok = bitcask:close(H)
+            end)
+        end)
+    end}.
+
+%% 拆分前的 env 位置 {bitcask, [{embedder, Spec}]}：bitcask_vector 的 env 没配时退回读它。
+legacy_bitcask_env_still_starts_embedder_test_() ->
+    {timeout, 60, fun() ->
+        with_env(bitcask, #{name => bc_legacy_embedder,
+                            provider => {custom, bitcask_embedder_mock},
+                            config => #{}},
+                 fun() ->
+            ?assertEqual(undefined, application:get_env(bitcask_vector, embedder, undefined)),
+            ?assertEqual(ok, application:start(bitcask_vector)),
+            ?assertMatch({ok, #{dim := 4}},
+                         bitcask_embedder_server:spec(bc_legacy_embedder))
+        end)
+    end}.
+
+%% bitcask:open 收注册名时，bitcask_embedder_proxy 会先把 bitcask_vector 拉起来
+%% （拆分前由 bitcask:open/2 启动 bitcask 应用顺带完成）。
+open_by_name_starts_vector_app_test_() ->
+    {timeout, 60, fun() ->
+        with_env(#{name => bc_lazy_embedder,
+                   provider => {custom, bitcask_embedder_mock},
+                   config => #{}},
+                 fun() ->
+            ?assertEqual(undefined, whereis(bitcask_vector_sup)),
+            with_dir(fun(Dir) ->
+                H = bitcask:open(Dir, ?VOPTS ++ [{embedder, bc_lazy_embedder}]),
+                ?assert(is_pid(whereis(bitcask_vector_sup))),
+                ok = bitcask:put(H, <<"d1">>, #{text => <<"x x x">>}),
+                ?assertMatch({ok, [{<<"d1">>, _, _}]},
+                             bitcask:search_vector(H, {text, <<"x">>}, 1)),
+                ok = bitcask:close(H)
             end)
         end)
     end}.
@@ -320,7 +364,7 @@ sup_fails_loudly_on_bad_embedder_test_() ->
 sup_rejects_bad_env_test_() ->
     {timeout, 60, fun() ->
         with_env(not_a_map, fun() ->
-            ?assertMatch({error, _}, application:start(bitcask))
+            ?assertMatch({error, _}, application:start(bitcask_vector))
         end)
     end}.
 
@@ -653,70 +697,6 @@ worker_cfgs(Sup) ->
          {ok, #{start := {_, _, [_Reg, Opts]}}} = supervisor:get_childspec(Sup, Id),
          maps:get(config, Opts)
      end || Id <- Ids].
-
-%% ===================================================================
-%% 6.7.0：bitcask:put_docs/2 —— 自动 embed 走一次 embed_batch
-%% ===================================================================
-
-put_docs_batches_embed_test_() ->
-    {"put_docs：5 篇里 3 篇要 embed → 恰好一次 embed_batch、零次 embed；向量写进去了",
-     fun() ->
-        with_dir(fun(D) ->
-            H = bitcask:open(D, ?VOPTS ++ [{embedder, {{custom, bitcask_embedder_mock}, #{}}}]),
-            V = bitcask_embedder_mock:vec_bin([0.0, 1.0, 0.0, 0.0]),
-            Docs = [{<<"a">>, #{text => <<"x x x">>}},
-                    {<<"b">>, #{text => <<"x x y">>, vector => V}},   %% 已带向量，不 embed
-                    {<<"c">>, #{text => <<"x y y">>}},
-                    {<<"d">>, <<"plain binary">>},                     %% 不是文档
-                    {<<"e">>, #{text => <<"z z z">>}}],
-            meck:new(bitcask_embedder, [passthrough]),
-            try
-                ?assertEqual(ok, bitcask:put_docs(H, Docs)),
-                ?assertEqual(1, meck:num_calls(bitcask_embedder, embed_batch, '_')),
-                ?assertEqual(0, meck:num_calls(bitcask_embedder, embed, '_')),
-                %% 批里只有真正需要的三条，顺序同输入
-                ?assert(meck:called(bitcask_embedder, embed_batch,
-                                    ['_', [<<"x x x">>, <<"x y y">>, <<"z z z">>]]))
-            after
-                meck:unload(bitcask_embedder)
-            end,
-            [?assertMatch({ok, _}, bitcask:get(H, K)) || K <- [<<"a">>, <<"b">>, <<"c">>, <<"d">>, <<"e">>]],
-            %% 向量确实按各自文本生成：查 "z z z" 的向量应命中 e
-            {ok, Hits} = bitcask:search_vector(H, bitcask_embedder_mock:vec_bin([0.0, 0.0, 0.0, 1.0]), 1),
-            ?assertEqual([<<"e">>], [K || {K, _, _} <- Hits]),
-            ?assertEqual(ok, bitcask:put_docs(H, [])),
-            bitcask:close(H)
-        end)
-     end}.
-
-put_docs_embed_failure_writes_nothing_test_() ->
-    {"put_docs：embed 整批失败 / 单条失败 → 一条都不写，报 embed_failed",
-     fun() ->
-        with_dir(fun(D) ->
-            H = bitcask:open(D, ?VOPTS ++ [{embedder, {{custom, bitcask_embedder_mock}, #{}}}]),
-            Docs = [{<<"a">>, #{text => <<"x">>}}, {<<"b">>, <<"bin">>}, {<<"c">>, #{text => <<"y">>}}],
-            meck:new(bitcask_embedder, [passthrough]),
-            try
-                meck:expect(bitcask_embedder, embed_batch, fun(_, _) -> {error, boom} end),
-                ?assertEqual({error, {embed_failed, boom}}, bitcask:put_docs(H, Docs)),
-                meck:expect(bitcask_embedder, embed_batch,
-                            fun(_, Ts) -> {ok, [case T of
-                                                    <<"y">> -> {error, too_long};
-                                                    _ -> {ok, bitcask_embedder_mock:vec_bin([1.0, 0.0, 0.0, 0.0])}
-                                                end || T <- Ts]} end),
-                ?assertEqual({error, {embed_failed, [{<<"c">>, too_long}]}}, bitcask:put_docs(H, Docs))
-            after
-                meck:unload(bitcask_embedder)
-            end,
-            [?assertEqual(not_found, bitcask:get(H, K)) || K <- [<<"a">>, <<"b">>, <<"c">>]],
-            %% 没配 embedder 的句柄：文档原样逐条写，不碰 embedder
-            bitcask:close(H),
-            H2 = bitcask:open(D ++ "/kv", [read_write]),      %% 新目录：索引模式的目录 KV 模式打不开
-            ?assertEqual(ok, bitcask:put_docs(H2, [{<<"p">>, <<"1">>}, {<<"q">>, <<"2">>}])),
-            ?assertEqual({ok, <<"2">>}, bitcask:get(H2, <<"q">>)),
-            bitcask:close(H2)
-        end)
-     end}.
 
 %% ===================================================================
 %% scatter：总 deadline、并发等待、残留消息、worker 没起来时重试

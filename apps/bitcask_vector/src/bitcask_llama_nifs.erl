@@ -88,7 +88,7 @@
 -spec init() -> ok.
 init() ->
     SoName =
-        case code:priv_dir(bitcask) of
+        case code:priv_dir(bitcask_vector) of
             {error, bad_name} ->
                 case code:which(?MODULE) of
                     Filename when is_list(Filename) ->
@@ -127,8 +127,8 @@ load_status() -> persistent_term:get(?PT_STATUS, {error, not_loaded}).
 %% -------------------------------------------------------------------
 -spec ensure_backend() -> {ok, non_neg_integer()} | {error, term()}.
 ensure_backend() ->
-    case code:priv_dir(bitcask) of
-        {error, bad_name} -> {error, {priv_dir_not_found, bitcask}};
+    case code:priv_dir(bitcask_vector) of
+        {error, bad_name} -> {error, {priv_dir_not_found, bitcask_vector}};
         Dir               -> backend_init(list_to_binary(Dir))
     end.
 

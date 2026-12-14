@@ -6,6 +6,16 @@ English: [`ROADMAP_EN.md`](ROADMAP_EN.md)。详细子任务拆分与历史见 [`
 
 ---
 
+## 16.0.0 落地
+
+### 向量生成拆为独立应用 bitcask_vector + llama.cpp v1.1.1 ✅
+
+embedding provider（openai / anthropic HTTP、本地 llama）、embedder 进程 / 池、本地嵌入 NIF 与 llama.cpp 子模块从核心拆到
+`apps/bitcask_vector/`（独立 OTP 应用、独立 CMake 工程）；核心只留 embedder 契约 `bitcask_embedder`，`{embedder, _}` 写法不变，
+openai / anthropic / 进程引用在运行期按模块名解析。向量存储与检索（HNSW / IVF-RaBitQ / DiskANN、`search_vector` / `search_hybrid`、
+Cypher 的 `embedding`）是引擎能力，留在核心。llama.cpp 跟着应用走并升 v1.0.0 → v1.1.1（NIF 改用 `llama_batch_ext` + `llama_process`）。
+libbitcask 已是上游最新 15.0.0，不需要升级。明细见 TASK.md C3。
+
 ## 15.2.0 落地
 
 ### bitcask_sag：论文档接真打分器 ✅

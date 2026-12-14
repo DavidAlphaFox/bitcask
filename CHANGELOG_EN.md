@@ -3,6 +3,44 @@
 中文版见 [`CHANGELOG.md`](CHANGELOG.md)。
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [16.0.0] — 2026-12-14
+
+Vector generation is split out into its own application **`bitcask_vector`** (TASK C3); llama.cpp moves with it and is bumped
+**v1.0.0 → v1.1.1**. libbitcask is already at the latest upstream 15.0.0 (`810b9c2`; upstream `main` and tag 15.0.0 are the same commit),
+so no upgrade is needed. The on-disk format is unchanged. MAJOR: the core drops 8 modules and the application env key `embedder`; all four applications have
+`vsn` 16.0.0. ⚠ Downstream: if you use `{embedder, {openai | anthropic, _}}`, `{embedder, ServerRef}` or
+`bitcask_embedder_llama`, add `bitcask_vector` as a dependency (`git_subdir … "apps/bitcask_vector"`); KV / search / graph / manual
+vectors (`{vector_dim, N}`) are unaffected.
+
+### Added
+
+- New application `apps/bitcask_vector/`: the embedding providers (openai / anthropic HTTP, local llama), embedder processes and pools,
+  the local embedding NIF (`priv/bitcask_llama.so`) and the llama.cpp submodule, with its own CMake project (build tree
+  `_build/cmake-vector`) and `bitcask_vector_sup`. Details in `apps/bitcask_vector/CHANGELOG_EN.md`.
+- `bitcask_embedder:new/2` returns `{error, {provider_unavailable, Provider, Module}}` when the implementation module cannot be loaded and
+  `{error, {bad_provider, Provider}}` for a malformed provider (previously an undef / function_clause crash).
+
+### Changed
+
+- The core keeps only the embedder **contract** `bitcask_embedder` (behaviour, context type, `embed` / `embed_batch` dispatch); the
+  `openai` / `anthropic` aliases and `{embedder, ServerRef}` are resolved by module name at run time, so the core has no compile-time
+  dependency on `bitcask_vector`. The `{embedder, _}` option of `bitcask:open/2`, auto-embed, `search_vector({text, _})` /
+  `search_hybrid` auto and `bitcask_query`'s `vector => {text, _}` behave exactly as before.
+- The application env `{embedder, Spec}` moves under `bitcask_vector` (started by `bitcask_vector_sup`); `{bitcask, [{embedder, Spec}]}`
+  is still read (deprecation warning). A broken configuration is reported by `bitcask:open(Dir, [{embedder, Name}])` as
+  `{error, {bitcask_vector_app_start_failed, _}}` (was `{bitcask_app_start_failed, _}`; an open without an embedder is no longer affected
+  by the embedder configuration).
+- llama.cpp v1.0.0 → v1.1.1 (submodule path `third_party/llama.cpp` → `apps/bitcask_vector/third_party/llama.cpp`); the NIF forward pass
+  uses `llama_batch_ext` + `llama_process`.
+- The core `rebar.config` / CMake drop the `BITCASK_WITH_LLAMA` section (the switch moved to `bitcask_vector`, same name); an old build
+  tree whose cache says `BITCASK_WITH_LLAMA:BOOL=ON` is reconfigured once automatically.
+
+### Removed
+
+- From the core: `bitcask_embedder_openai` / `_anthropic` / `_llama` / `_server` / `_pool` / `_proxy` / `_util`, `bitcask_llama_nifs`,
+  `cpp/llama/`, `scripts/detect-llama-backends.sh`, `doc/local-embedding-{zh,en}.md` (all moved to `apps/bitcask_vector/`, module names
+  unchanged).
+
 ## [15.2.0] — 2026-12-02
 
 Only `bitcask_sag` changes (TASK M36). libbitcask stays at 15.0.0 (`810b9c2`); the `bitcask` core and `bitcask_cypher` are unchanged; all

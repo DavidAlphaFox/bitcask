@@ -3,7 +3,9 @@
 中文版见 [`api-zh.md`](api-zh.md)。
 
 All public functions live in the `bitcask` module unless noted. The embedder
-helpers live in `bitcask_embedder`.
+contract and helpers live in `bitcask_embedder`. The concrete embedding providers
+(openai / anthropic, local llama) and the embedder processes / pools live in the
+separate application **`bitcask_vector`** (see [`apps/bitcask_vector/README.md`](../apps/bitcask_vector/README.md)).
 
 ## Handle model & modes
 
@@ -79,8 +81,8 @@ Upstream measured 100M `doc:` keys: 11 GB resident → **1.14 GB peak while load
 
 | Option | Meaning | Constraints |
 |--------|---------|-------------|
-| `{embedder, {Provider, Cfg}}` | open builds the ctx via `bitcask_embedder:new(Provider, Cfg)` and auto-derives the collection dimension from the embedder's `vector_dim`. Enables auto-embed on `put`/queries. The ctx is **owned by this handle alone**. | `Provider = openai \| anthropic \| {custom, Mod}`; `Cfg` is a map. Pre-built ctx maps are **rejected** (`{error, {bad_embedder, _}}`). When present, `{vector_dim, N}` is taken over by the embedder. |
-| `{embedder, ServerRef}` | **Use this for stateful providers (local models).** A [`bitcask_embedder_server`](../src/bitcask_embedder_server.erl) process. Same behaviour, but the provider state lives in that process: **shared across casks**, lifecycle tied to the process (released in `terminate/2`). Normally started by `bitcask_sup` from the application env `{embedder, #{name, provider, config}}`. ⚠️ Do **not** put HTTP providers here — they are stateless and want concurrency; the process serialises them into one chain. | `ServerRef = pid() \| registered name \| {global,_} \| {via,M,N}`. Not started → `{error, {embedder_not_running, Ref}}`; if it dies at runtime `put` gets `{error, {embedder_not_running,_}}` and the **caller is not killed**. ⚠️ Configured-but-failing → the whole application fails to start and `open` returns `{error, {bitcask_app_start_failed,_}}` (deliberate). See [`doc/local-embedding-en.md`](local-embedding-en.md). |
+| `{embedder, {Provider, Cfg}}` | open builds the ctx via `bitcask_embedder:new(Provider, Cfg)` (`openai` / `anthropic` are implemented in `bitcask_vector`; without it → `{error, {provider_unavailable, Provider, Module}}`; `{custom, Mod}` needs nothing extra) and auto-derives the collection dimension from the embedder's `vector_dim`. Enables auto-embed on `put`/queries. The ctx is **owned by this handle alone**. | `Provider = openai \| anthropic \| {custom, Mod}`; `Cfg` is a map. Pre-built ctx maps are **rejected** (`{error, {bad_embedder, _}}`). When present, `{vector_dim, N}` is taken over by the embedder. |
+| `{embedder, ServerRef}` | **Use this for stateful providers (local models).** A [`bitcask_embedder_server`](../apps/bitcask_vector/src/bitcask_embedder_server.erl) process (`bitcask_vector` application). Same behaviour, but the provider state lives in that process: **shared across casks**, lifecycle tied to the process (released in `terminate/2`). Normally started by `bitcask_vector_sup` from the application env `{bitcask_vector, [{embedder, #{name, provider, config}}]}` (the pre-split `{bitcask, [{embedder, _}]}` is still read); open first makes sure `bitcask_vector` is started. ⚠️ Do **not** put HTTP providers here — they are stateless and want concurrency; the process serialises them into one chain. | `ServerRef = pid() \| registered name \| {global,_} \| {via,M,N}`. Not started → `{error, {embedder_not_running, Ref}}`; if it dies at runtime `put` gets `{error, {embedder_not_running,_}}` and the **caller is not killed**. ⚠️ Configured-but-failing → `bitcask_vector` fails to start and `open` returns `{error, {bitcask_vector_app_start_failed,_}}` (deliberate). See [`local-embedding-en.md`](../apps/bitcask_vector/doc/local-embedding-en.md). |
 | `{vector_dim, N}` | Vector dimension — manual-vector path only (no embedder) | `N > 0`; must match on-disk meta on reopen |
 | `{vector_metric, M}` | Distance/similarity metric — see below | `cosine` (default) \| `l2` \| `dot`; **fixed at creation** (reopen with a different metric → `mode_mismatch`) |
 | `{vector_engine, E}` | v4.0.0: vector engine — `hnsw` (in-memory graph, up to a few M vectors) \| `ivfrq` (IVF-RaBitQ disk tier, recommended for 10M-100M) \| `diskann` (Vamana graph, **experimental**) | Default `hnsw`; **fixed at creation** and persisted in `bitcask.meta` (reopen with a different engine → `mode_mismatch`); disk-tier engines require `cosine`/`dot` (`l2` → `{error, _}`); offline switching via libbitcask's `vec_engine_migrate` tool |
@@ -758,16 +760,26 @@ Limitations:
 
 ## Embedder API (`bitcask_embedder`)
 
+`bitcask_embedder` is **the contract that stays in the core**: the provider behaviour (`init/1`, `embed/2`, optional
+`embed_batch/2`), the context map `#{module, config, dim, vector_dim}`, and dispatch on it. The `openai` / `anthropic`
+aliases are resolved by module name at run time to `bitcask_embedder_openai` / `bitcask_embedder_anthropic` in the
+`bitcask_vector` application — the core has no compile-time dependency on `bitcask_vector`.
+
 ### `new(Provider, Cfg) -> {ok, Ctx} | {error, Reason}`
 `Provider = openai | anthropic | {custom, Module}`. Builds a context. (When using
 the recommended `{embedder, {Provider, Cfg}}` open option, you don't call this
-directly — open does.)
+directly — open does.) Implementation module not loadable →
+`{error, {provider_unavailable, Provider, Module}}` (usually: `bitcask_vector` is not in your deps); malformed
+`Provider` → `{error, {bad_provider, Provider}}`.
+
+### `embed_batch(Ctx, [Text]) -> {ok, [{ok, VecBin} | {error, Reason}]} | {error, Reason}`
+Per-item results in input order; falls back to per-item `embed/2` when the provider has no `embed_batch/2`.
 
 ### `embed(Ctx, Text) -> {ok, VecBin} | {error, Reason}`
 ### `dim(Ctx) -> pos_integer()` — model's **native** dimension
 ### `vector_dim(Ctx) -> pos_integer()` — **stored/queried** dimension (MRL target; default = `dim`)
 
-**Provider config (`Cfg`)** — all-positive-integer options validate, else
+**HTTP provider config (`Cfg`, `bitcask_vector`'s openai / anthropic)** — all-positive-integer options validate, else
 `{error, {bad_opt, Key}}`:
 
 | Key | Meaning | Default |
