@@ -2,6 +2,10 @@
 
 中文版见 [`CHANGELOG.md`](CHANGELOG.md). Version numbers follow bitcask at the repository root.
 
+## [16.1.0] — 2026-12-15
+
+No changes in this application; the version follows `bitcask` 16.1.0 (libbitcask bumped to 15.1.0). Details in the root `CHANGELOG_EN.md`.
+
 ## [16.0.0] — 2026-12-14
 
 New application, first released with `bitcask` 16.0.0: the vector-generation part split out of the core (root TASK C3).

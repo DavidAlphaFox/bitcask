@@ -693,6 +693,20 @@ submodule 升至 v3.0.0（三套版本号统一，`SOVERSION` 1 → 3）；本�
 
 ---
 
+## M37 — libbitcask 升级 15.0.0 → 15.1.0（16.1.0）
+
+> submodule `810b9c2` → `a4bffbf`（tag `15.1.0`，上游 S85 + S84）。上游 MINOR：C ABI 零增删改、C++ ABI 兼容（`SOVERSION`
+> 保持 15），盘上格式不变；NIF 无需源码改动，重编即生效。
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| **M37-1** | fetch tag → checkout `a4bffbf`（`15.1.0`）→ **先** `git add third_party/libbitcask` 暂存 gitlink（防 rebar pre_hook 回卷）；上游嵌套子模块无变化（icu 照旧不初始化）。 | ✅ |
+| **M37-2** | 影响面核对：上游新增的两个 C++ 入口不导出、本库未用；S85 是 Cask 写 / merge 锁发布与陈旧锁回收行为修复，S84 只改高亮片段内容；Erlang 门面与 NIF 零源码变更。 | ✅ |
+| **M37-3** | 回归：`cmake --build _build/cmake --target clean` 后 `rebar3 compile`；构建后 `describe --tags` 复核仍为 `15.1.0`；全量 `rebar3 eunit` **782/782**；`rebar3 as prod compile`、`rebar3 do xref, dialyzer` 干净。 | ✅ |
+| **M37-4** | 发版记录（2026-12-15 用户定版本 **16.1.0**）：`vsn` 16.0.0 → 16.1.0（`bitcask`、`bitcask_cypher`、`bitcask_sag`、`bitcask_vector` 四个应用同版）；CHANGELOG（根与三个无改动应用，中英）；ROADMAP（中英）；README（中 tag / 英路线图索引与版本列表）；`doc/api-{zh,en}.md` 高亮片段口径；`apps/bitcask/CMakeLists.txt` 版本注释。 | ✅ |
+
+---
+
 ## C3 — 向量生成拆为独立应用 bitcask_vector + llama.cpp v1.0.0 → v1.1.1（16.0.0）
 
 背景（仓主 2026-12-13 定）：升级到最新的 libbitcask；vector 部分剥离到独立项目，内置的 llama.cpp 跟随这个项目并升到最新版本。

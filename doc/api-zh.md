@@ -375,6 +375,8 @@ MuSiQue（11,656 段，标题 2 / 正文 1）上 R@10：`search_fields` 53.22 �
   - `load`（缺省）：进程内原文缓存里没有的「冷」命中从存储读回正文再切，每条冷命中一次点查；读回的版本已不是命中的那一版则不补；读回的原文不回填缓存。
   - `skip`：只用原文缓存，冷命中片段为空（最省）。
 - 什么时候会冷：原文缓存（缺省 1024 篇）只在写入和建索引时填。大库重开后直接载入封好的段、不重放，段里的文档都是冷的；小库重开会从 data 重放，文档仍是热的。
+- 片段以命中为中心（libbitcask 15.1.0）：命中及后续装得下的命中前面留约三分之一余量，其余给后方；一侧不够让给另一侧。
+  `fragment_size` 按 NFKC 归一化正文、不含标签的字节计；两端吸附 UTF-8 字符边界，尽量吸附空白 / 标点，片段互不重叠。
 - 未知键、`cold` 取其它值等 → `badarg`；KV 模式 → `{error, no_index}`。
 
 ### `search_fields_highlight(H, Query[, K[, Filter[, HlOpts]]]) -> {ok, Hits} | {error, Reason}`（12.0.0）
@@ -386,7 +388,8 @@ MuSiQue（11,656 段，标题 2 / 正文 1）上 R@10：`search_fields` 53.22 �
   （`<<>>`，片段取正文）；同义词展开后的词也标。
 - 片段组与 `Fields` 同序，只列切出了片段的字段；读回的版本已不是命中的那一版（被覆盖 / 删除）→ 该条照常返回、不给片段。
 - `HlOpts`：`#{pre_tag => <<"<em>">>, post_tag => <<"</em>">>, fragment_size => 120, max_fragments => 3}`（括号内为默认值，
-  都可省；`max_fragments` 按字段计）。未知键、非 binary 标签、非正整数 → `badarg`。
+  都可省；`max_fragments` 按字段计；`fragment_size` 按字节计，片段口径见 `search_text_highlight`）。未知键、非 binary 标签、
+  非正整数 → `badarg`。
 - KV 模式 → `{error, no_index}`。
 
 ### `analyze(H, Text[, Side]) -> {ok, Result} | {error, Reason}`（15.0.0）

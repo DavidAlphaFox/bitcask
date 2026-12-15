@@ -6,6 +6,16 @@ Legend: ✅ committed (will do) · ⚠️ candidate (gated by measurement).
 
 ---
 
+## 16.1.0 shipped
+
+### libbitcask upgrade 15.0.0 → 15.1.0 ✅
+
+The submodule moves to upstream `a4bffbf` (tag `15.1.0`). Upstream fixes concurrent opens of the same directory where an empty writer /
+merge lock file could be treated as stale, so both parties acquired the lock: a lock file is published atomically with its PID, stale-lock
+removal renames and rechecks it first, and `release_quiet` no longer removes someone else's lock. Highlight snippets are now centered on a
+hit, include surrounding context, and snap to UTF-8 / whitespace boundaries; `fragment_size` is documented in bytes. Upstream MINOR: the
+C / C++ ABI and on-disk format are unchanged (`SOVERSION` stays 15); this repository's NIF needs no source changes. Details in TASK.md M37.
+
 ## 16.0.0 shipped
 
 ### Vector generation split into the bitcask_vector application + llama.cpp v1.1.1 ✅

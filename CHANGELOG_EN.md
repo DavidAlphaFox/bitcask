@@ -3,6 +3,24 @@
 中文版见 [`CHANGELOG.md`](CHANGELOG.md)。
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [16.1.0] — 2026-12-15
+
+Upgrades libbitcask **15.0.0 → 15.1.0** (TASK M37). The submodule moves from `810b9c2` to `a4bffbf` (tag `15.1.0`). Upstream fixes the
+writer / merge lock race when a directory is opened concurrently (an empty lock file could be treated as stale, so both parties acquired
+the lock) and highlight snippets that contained only the hit: snippets are now centered on the hit and `fragment_size` is documented in
+bytes. Upstream MINOR: the C ABI is unchanged, the C++ ABI is compatible (`SOVERSION` stays 15), and the on-disk format is unchanged; this
+repository's NIF needs no source changes. All four applications have `vsn` 16.1.0.
+
+### Fixed
+
+- Highlight snippets contained only the matched term, without context, and `fragment_size` had no effect: libbitcask 15.1.0 centers the
+  fragment on the hit, adds surrounding context, and snaps to UTF-8 character and whitespace / punctuation boundaries; hit selection,
+  fragment order and tagging are unchanged. ⚠ Ranking and hit sets stay the same; snippet contents change.
+- Concurrent opens of the same directory could both acquire the writer / merge lock: libbitcask 15.1.0 writes a lock file containing the
+  PID to a temporary file and renames it without replacing the destination; a lock with no readable PID is left alone for a 5-second grace
+  period; stale-lock removal and release verify the file identity first, so another owner's lock is not removed. ⚠ This repository builds
+  from source; rebuilding the NIF applies the fix.
+
 ## [16.0.0] — 2026-12-14
 
 Vector generation is split out into its own application **`bitcask_vector`** (TASK C3); llama.cpp moves with it and is bumped

@@ -2,6 +2,10 @@
 
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。版本号与仓库根目录的 bitcask 同步。
 
+## [16.1.0] — 2026-12-15
+
+本应用没有变化，版本号跟随 `bitcask` 16.1.0（libbitcask 升 15.1.0）。明细见根目录 `CHANGELOG.md`。
+
 ## [16.0.0] — 2026-12-14
 
 新应用，随 `bitcask` 16.0.0 首发：从核心拆出来的向量生成部分（根 TASK C3）。

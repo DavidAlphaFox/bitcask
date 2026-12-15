@@ -6,6 +6,15 @@ English: [`ROADMAP_EN.md`](ROADMAP_EN.md)。详细子任务拆分与历史见 [`
 
 ---
 
+## 16.1.0 落地
+
+### libbitcask 升级 15.0.0 → 15.1.0 ✅
+
+submodule 升到上游 `a4bffbf`（tag `15.1.0`）。上游修复：并发打开同一目录时，空写 / merge 锁文件可能被当成陈旧锁删掉，
+导致两方同时拿锁——现在锁文件一出现就带 pid，回收也先换名核验；`release_quiet` 不删别人的锁。高亮片段改为以命中为中心，
+带上下文并吸附 UTF-8 / 空白边界，`fragment_size` 明确按字节计。上游 MINOR：C / C++ ABI 与盘上格式不变（SOVERSION 仍 15），
+本库 NIF 无需源码改动。明细见 TASK.md M37。
+
 ## 16.0.0 落地
 
 ### 向量生成拆为独立应用 bitcask_vector + llama.cpp v1.1.1 ✅

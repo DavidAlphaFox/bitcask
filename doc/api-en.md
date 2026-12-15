@@ -428,6 +428,9 @@ first named field when the body is empty. Upstream takes no meta filter here.
 - When hits are cold: the cache (1024 documents by default) is filled only on writes and index builds.
   A large store reopened later loads sealed segments without replay, so their documents are cold; a
   small store replays from data on reopen and its documents stay warm.
+- Snippets are centered on a hit (libbitcask 15.1.0): reserve about one third of the budget before the hit and later hits that fit, with the
+  rest after them; a side without enough space gives it to the other. `fragment_size` is counted in bytes of the NFKC-normalized source text,
+  excluding tags; both ends snap to UTF-8 character boundaries and, where possible, whitespace / punctuation, and snippets do not overlap.
 - Unknown keys, any other `cold` value, etc. → `badarg`; KV mode → `{error, no_index}`.
 
 ### `search_fields_highlight(H, Query[, K[, Filter[, HlOpts]]]) -> {ok, Hits} | {error, Reason}` (12.0.0)
@@ -444,7 +447,8 @@ FieldSnippets}]`, where the first four elements are exactly those of `search_fie
   version read back is no longer the one that matched (overwritten / deleted), the hit is still
   returned without snippets.
 - `HlOpts`: `#{pre_tag => <<"<em>">>, post_tag => <<"</em>">>, fragment_size => 120, max_fragments => 3}`
-  (defaults shown; all optional; `max_fragments` is per field). Unknown keys, non-binary tags and
+  (defaults shown; all optional; `max_fragments` is per field and `fragment_size` is in bytes — see
+  `search_text_highlight` for the snippet rules). Unknown keys, non-binary tags and
   non-positive integers are `badarg`.
 - KV mode → `{error, no_index}`.
 

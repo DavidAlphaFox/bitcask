@@ -3,6 +3,19 @@
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。
 格式大致遵循 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [16.1.0] — 2026-12-15
+
+升级 libbitcask **15.0.0 → 15.1.0**（TASK M37）。submodule 从 `810b9c2` 切到 `a4bffbf`（tag `15.1.0`）。上游修复并发打开时的写 /
+merge 锁竞态（空锁文件曾被当成陈旧锁，两方都能拿锁）和高亮片段没有上下文的问题（片段改以命中为中心，`fragment_size` 按字节计）。
+上游 MINOR：C ABI 零增删改、C++ ABI 兼容（`SOVERSION` 仍 15）、盘上格式不变；本库 NIF 无需源码改动。四个应用的 `vsn` 都是 16.1.0。
+
+### Fixed
+
+- 高亮片段只显示命中词、不带上下文且 `fragment_size` 不生效：libbitcask 15.1.0 改为以命中为中心切片段，前后带上下文、吸附 UTF-8
+  字符和空白 / 标点边界；片段顺序与标签不变。⚠ 排序和命中集合不变，片段内容会变。
+- 并发打开同一目录时两方都拿到写 / merge 锁：libbitcask 15.1.0 先把带 pid 的锁文件写入临时文件，再不覆盖地挪到锁路径；读不出
+  pid 的锁 5 秒宽限内不回收；回收和释放前都核验文件身份，不误删别人的锁。⚠ 本库从源码构建，重编 NIF 即生效。
+
 ## [16.0.0] — 2026-12-14
 
 向量生成拆为独立应用 **`bitcask_vector`**（TASK C3），llama.cpp 跟着搬过去并升 **v1.0.0 → v1.1.1**。libbitcask 已是上游最新的 15.0.0
