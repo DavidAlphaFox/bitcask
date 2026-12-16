@@ -22,7 +22,7 @@ set(BITCASK_PRIV_DIR "${CMAKE_SOURCE_DIR}/priv")
 file(MAKE_DIRECTORY "${BITCASK_PRIV_DIR}")
 
 # ---------------------------------------------------------------------------
-# libbitcask — git submodule at third_party/libbitcask (15.1.1, commit dd21486)。
+# libbitcask — git submodule at third_party/libbitcask (15.1.2, commit 99ef3d1)。
 # 提供 C++ 核心库全部 target（bitcask_cask, bitcask_keydir, ...）。
 #
 # ⚠️ 6.2.1 起**不再需要 third_party 符号链接**。此前 libbitcask 的
@@ -202,6 +202,9 @@ file(MAKE_DIRECTORY "${BITCASK_PRIV_DIR}")
 # 15.1.1：既有 C / C++ ABI 与盘上格式不变（SOVERSION 保持 15）——S86 统一检索入口边界 k 口径
 # （k=0 回空、k 极大不报错、_ex 分页 k+offset 饱和）。本库 NIF 一直把 k<=0 回落成默认 10、把
 # 超大 k 夹到 1_000_000，Erlang API 不受上游旧边界影响。
+# 15.1.2：既有 C / C++ ABI 与盘上格式不变（SOVERSION 保持 15）——S87 库内短暂读打开统一走
+# open_read_cloexec（bitcask.meta、同义词表、jieba 词典探测、整文件读、检索 checkpoint），
+# 避免宿主多线程并发 fork+exec 时子进程继承 fd。NIF / Erlang 门面零改动。
 
 # ---------------------------------------------------------------------------
 add_subdirectory("${CMAKE_SOURCE_DIR}/third_party/libbitcask"

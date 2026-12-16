@@ -1,7 +1,7 @@
 {application, bitcask_vector,
  [
   {description, "Vector generation for bitcask: embedding providers (OpenAI / Anthropic HTTP, local llama.cpp), embedder processes and pools"},
-  {vsn, "16.1.1"},
+  {vsn, "16.1.2"},
   {modules, []},
   {registered, [bitcask_vector_sup]},
   %% inets：HTTP 档 provider（openai / anthropic）用 httpc，用到时由 bitcask_embedder_util 按需

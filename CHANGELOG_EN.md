@@ -3,6 +3,22 @@
 中文版见 [`CHANGELOG.md`](CHANGELOG.md)。
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [16.1.2] — 2026-12-16
+
+Upgrades libbitcask **15.1.1 → 15.1.2** (TASK M39). The submodule moves from `dd21486` to `99ef3d1` (tag `15.1.2`). Upstream makes all
+brief library read opens atomically `CLOEXEC`: `bitcask.meta`, synonym files, jieba dictionary probing, whole-file reads, and search
+checkpoints now use `open_read_cloexec`. Upstream PATCH: the C ABI is unchanged, the C++ ABI is compatible (`SOVERSION` stays 15), and
+the on-disk format is unchanged. This repository's NIF and Erlang API need no source changes; rebuilding the NIF applies the fix. All
+four applications have `vsn` 16.1.2.
+
+### Fixed
+
+- **(with libbitcask 15.1.2)** Briefly opened file descriptors in `read_meta`, `SynonymMap::load_from_file`, jieba dictionary probing,
+  `read_file_bytes`, and `SearchCheckpoint::open` lacked `CLOEXEC`. If a multithreaded host forked + execed while one of those paths was
+  opening a file, the child inherited the descriptor. Upstream now opens all of these with `O_RDONLY | O_CLOEXEC`. As a side change,
+  synonym paths are interpreted as UTF-8 on Windows (consistent with the rest of the library). Repository API behavior is unchanged;
+  rebuild the NIF to take the fix.
+
 ## [16.1.1] — 2026-12-16
 
 Upgrades libbitcask **15.1.0 → 15.1.1** (TASK M38). The submodule moves from `a4bffbf` to `dd21486` (tag `15.1.1`). Upstream unifies the

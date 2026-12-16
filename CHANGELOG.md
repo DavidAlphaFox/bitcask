@@ -3,6 +3,19 @@
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。
 格式大致遵循 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [16.1.2] — 2026-12-16
+
+升级 libbitcask **15.1.1 → 15.1.2**（TASK M39）。submodule 从 `dd21486` 切到 `99ef3d1`（tag `15.1.2`）。上游把库内短暂打开的读路径统一
+改为原子带 `CLOEXEC`：`bitcask.meta`、同义词表、jieba 词典探测、整文件读与检索 checkpoint 都走 `open_read_cloexec`。上游 PATCH：
+C ABI 零增删改、C++ ABI 兼容（`SOVERSION` 仍 15）、盘上格式不变；本库 NIF 与 Erlang API 无需源码改动，重编 NIF 即生效。四个应用的
+`vsn` 都是 16.1.2。
+
+### Fixed
+
+- **（随 libbitcask 15.1.2）** `read_meta`、`SynonymMap::load_from_file`、jieba 词典探测、`read_file_bytes` 与 `SearchCheckpoint::open`
+  短暂打开的 fd 不带 `CLOEXEC`；宿主多线程在这些路径打开期间并发 fork + exec 时，子进程会继承 fd。上游统一改走 `O_RDONLY |
+  O_CLOEXEC`。附带：Windows 上同义词表路径改按 UTF-8 解释（与库内其它路径一致）。本仓库 API 行为不变；重编 NIF 获得修复。
+
 ## [16.1.1] — 2026-12-16
 
 升级 libbitcask **15.1.0 → 15.1.1**（TASK M38）。submodule 从 `a4bffbf` 切到 `dd21486`（tag `15.1.1`）。上游统一检索入口在边界 `k`

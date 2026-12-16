@@ -2,6 +2,10 @@
 
 中文版见 [`CHANGELOG.md`](CHANGELOG.md). Versions follow bitcask at the repository root.
 
+## [16.1.2] — 2026-12-16
+
+No changes in this application; the version follows `bitcask` 16.1.2 (libbitcask bumped to 15.1.2). Details in the root `CHANGELOG_EN.md`.
+
 ## [16.1.1] — 2026-12-16
 
 No changes in this application; the version follows `bitcask` 16.1.1 (libbitcask bumped to 15.1.1). Details in the root `CHANGELOG_EN.md`.

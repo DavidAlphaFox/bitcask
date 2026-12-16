@@ -6,6 +6,14 @@ English: [`ROADMAP_EN.md`](ROADMAP_EN.md)。详细子任务拆分与历史见 [`
 
 ---
 
+## 16.1.2 落地
+
+### libbitcask 升级 15.1.1 → 15.1.2 ✅
+
+submodule 升到上游 `99ef3d1`（tag `15.1.2`）。上游统一库内短暂读打开：`bitcask.meta`、同义词表、jieba 词典探测、整文件读与检索
+checkpoint 均原子带 `CLOEXEC`。上游 PATCH：C / C++ ABI 与盘上格式不变（`SOVERSION` 仍 15），本库 NIF / Erlang API 无需源码改动。
+明细见 TASK.md M39。
+
 ## 16.1.1 落地
 
 ### libbitcask 升级 15.1.0 → 15.1.1 ✅

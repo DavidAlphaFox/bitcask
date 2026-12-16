@@ -707,6 +707,20 @@ submodule 升至 v3.0.0（三套版本号统一，`SOVERSION` 1 → 3）；本�
 
 ---
 
+## M39 — libbitcask 升级 15.1.1 → 15.1.2（16.1.2）
+
+> submodule `dd21486` → `99ef3d1`（tag `15.1.2`，上游 S87）。上游 PATCH：C ABI 零增删改、C++ ABI 兼容（`SOVERSION` 保持 15）、
+> 盘上格式不变；库内短暂打开的读路径统一原子带 `CLOEXEC`。本库 NIF / Erlang 门面无需源码改动。
+
+| 编号 | 任务 | 状态 |
+|---|---|---|
+| **M39-1** | fetch tag → checkout `99ef3d1`（`15.1.2`）→ **先** `git add third_party/libbitcask` 暂存 gitlink（防 rebar pre_hook 回卷）；上游嵌套子模块无变化（icu 照旧不初始化）。 | ✅ |
+| **M39-2** | 影响面核对：上游只改 `read_meta` / 同义词表 / jieba 词典探测 / `read_file_bytes` / `SearchCheckpoint::open` 的读打开与守门、测试；Windows 同义词路径附带改 UTF-8；本库 Erlang 门面与 NIF 零源码变更。 | ✅ |
+| **M39-3** | 回归：`cmake --build _build/cmake --target clean` 后 `rebar3 compile`；全量 `rebar3 eunit` **782/782**；`rebar3 as prod compile`、`rebar3 do xref, dialyzer` 干净。 | ✅ |
+| **M39-4** | 发版记录（2026-12-16 用户定版本 **16.1.2**）：`vsn` 16.1.1 → 16.1.2（`bitcask`、`bitcask_cypher`、`bitcask_sag`、`bitcask_vector` 四个应用同版）；CHANGELOG（根与三个无改动应用，中英）；ROADMAP（中英）；README（中 tag / 英路线图索引与版本列表）；`apps/bitcask/CMakeLists.txt` 版本注释。 | ✅ |
+
+---
+
 ## M38 — libbitcask 升级 15.1.0 → 15.1.1（16.1.1）
 
 > submodule `a4bffbf` → `dd21486`（tag `15.1.1`，上游 S86）。上游 PATCH：C ABI 零增删改、C++ ABI 兼容（`SOVERSION` 保持 15）、

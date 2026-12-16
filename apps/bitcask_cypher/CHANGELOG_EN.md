@@ -5,6 +5,10 @@
 The Cypher query layer used to live in the main bitcask application (since 13.1.0); it is now a separate application,
 `bitcask_cypher`. Entries from before the split are kept below.
 
+## [16.1.2] — 2026-12-16
+
+No changes in this application; the version follows `bitcask` 16.1.2 (libbitcask bumped to 15.1.2). Details in the root `CHANGELOG_EN.md`.
+
 ## [16.1.1] — 2026-12-16
 
 No changes in this application; the version follows `bitcask` 16.1.1 (libbitcask bumped to 15.1.1). Details in the root `CHANGELOG_EN.md`.

@@ -6,6 +6,14 @@ Legend: ✅ committed (will do) · ⚠️ candidate (gated by measurement).
 
 ---
 
+## 16.1.2 shipped
+
+### libbitcask upgrade 15.1.1 → 15.1.2 ✅
+
+The submodule moves to upstream `99ef3d1` (tag `15.1.2`). Upstream normalizes brief library read opens: `bitcask.meta`, synonym files,
+jieba dictionary probing, whole-file reads, and search checkpoints now set `CLOEXEC` atomically. Upstream PATCH: the C / C++ ABI and
+on-disk format are unchanged (`SOVERSION` stays 15); this repository's NIF / Erlang API need no source changes. Details in TASK.md M39.
+
 ## 16.1.1 shipped
 
 ### libbitcask upgrade 15.1.0 → 15.1.1 ✅
