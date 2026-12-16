@@ -3,6 +3,19 @@
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。
 格式大致遵循 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [16.1.1] — 2026-12-16
+
+升级 libbitcask **15.1.0 → 15.1.1**（TASK M38）。submodule 从 `a4bffbf` 切到 `dd21486`（tag `15.1.1`）。上游统一检索入口在边界 `k`
+下的口径：`k = 0` 回空、`k` 极大不报错，`_ex` 分页的 `k + offset` 饱和。上游 PATCH：C ABI 零增删改、C++ ABI 兼容（`SOVERSION` 仍 15）、
+盘上格式不变。本库 NIF 的 `get_topk` 一直把 `k <= 0` 回落成默认 `10`、把超大 `k` 夹到 `1_000_000`，因此 Erlang API 不受上游
+`k = 0` 边界行为影响；重编 NIF 即生效。四个应用的 `vsn` 都是 16.1.1。
+
+### Fixed
+
+- **（随 libbitcask 15.1.1）** 多字段 / 短语 / 布尔 / 近邻 / 模糊 / 通配检索在 `k = 0` 时段错误，带过滤时却回全部命中；`_ex`
+  分页的 `k + offset` 回绕；向量 / 混合检索 `k` / `ef` 极大报 IO 错。本库 Erlang 门面已经把 `k <= 0` 回落到默认 `10`、把超大
+  `k` 夹到 `1_000_000`，所以不会触发上游旧边界；本仓库 API 行为不变，重编 NIF 获得上游修复。
+
 ## [16.1.0] — 2026-12-15
 
 升级 libbitcask **15.0.0 → 15.1.0**（TASK M37）。submodule 从 `810b9c2` 切到 `a4bffbf`（tag `15.1.0`）。上游修复并发打开时的写 /

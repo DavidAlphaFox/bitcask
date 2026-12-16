@@ -6,6 +6,16 @@ Legend: ✅ committed (will do) · ⚠️ candidate (gated by measurement).
 
 ---
 
+## 16.1.1 shipped
+
+### libbitcask upgrade 15.1.0 → 15.1.1 ✅
+
+The submodule moves to upstream `dd21486` (tag `15.1.1`). Upstream unifies the boundary-`k` behavior of search entry points: `k = 0`
+returns no results, extremely large `k` no longer errors, and `_ex` pagination saturates `k + offset`. Upstream PATCH: the C / C++ ABI
+and on-disk format are unchanged (`SOVERSION` stays 15); this repository's NIF needs no source changes. The Erlang facade has always
+turned `k <= 0` into the default `10` and clamped oversized `k` to `1_000_000`, so it did not hit the old upstream boundary. Details in
+TASK.md M38.
+
 ## 16.1.0 shipped
 
 ### libbitcask upgrade 15.0.0 → 15.1.0 ✅

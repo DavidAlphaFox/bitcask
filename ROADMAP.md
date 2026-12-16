@@ -6,6 +6,14 @@ English: [`ROADMAP_EN.md`](ROADMAP_EN.md)。详细子任务拆分与历史见 [`
 
 ---
 
+## 16.1.1 落地
+
+### libbitcask 升级 15.1.0 → 15.1.1 ✅
+
+submodule 升到上游 `dd21486`（tag `15.1.1`）。上游统一检索入口的边界 `k` 口径：`k = 0` 回空、`k` 极大不报错、`_ex` 分页
+`k + offset` 饱和。上游 PATCH：C / C++ ABI 与盘上格式不变（`SOVERSION` 仍 15），本库 NIF 无需源码改动；Erlang 门面一直把
+`k <= 0` 回落成默认 `10`、把超大 `k` 夹到 `1_000_000`，不触发上游旧边界。明细见 TASK.md M38。
+
 ## 16.1.0 落地
 
 ### libbitcask 升级 15.0.0 → 15.1.0 ✅

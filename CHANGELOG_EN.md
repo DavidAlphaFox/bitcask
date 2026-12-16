@@ -3,6 +3,22 @@
 中文版见 [`CHANGELOG.md`](CHANGELOG.md)。
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [16.1.1] — 2026-12-16
+
+Upgrades libbitcask **15.1.0 → 15.1.1** (TASK M38). The submodule moves from `a4bffbf` to `dd21486` (tag `15.1.1`). Upstream unifies the
+boundary-`k` behavior across search entry points: `k = 0` returns no results, extremely large `k` no longer errors, and `_ex` pagination
+saturates `k + offset`. Upstream PATCH: the C ABI is unchanged, the C++ ABI is compatible (`SOVERSION` stays 15), and the on-disk format
+is unchanged. This repository's NIF `get_topk` has always turned `k <= 0` into the default `10` and clamped an oversized `k` to
+`1_000_000`, so the Erlang API is not exposed to upstream's old `k = 0` boundary behavior; rebuilding the NIF applies the upstream fix.
+All four applications have `vsn` 16.1.1.
+
+### Fixed
+
+- **(with libbitcask 15.1.1)** Multi-field / phrase / boolean / near / fuzzy / wildcard search segfaulted on `k = 0`, while the filtered
+  variants returned all hits; `_ex` pagination wrapped `k + offset`; vector / hybrid search errored with an IO error for extremely large
+  `k` / `ef`. This repository's Erlang facade already turns `k <= 0` into the default `10` and clamps oversized `k` to `1_000_000`, so it
+  did not hit the old upstream boundary. Repository API behavior is unchanged; rebuild the NIF to take the upstream fix.
+
 ## [16.1.0] — 2026-12-15
 
 Upgrades libbitcask **15.0.0 → 15.1.0** (TASK M37). The submodule moves from `810b9c2` to `a4bffbf` (tag `15.1.0`). Upstream fixes the

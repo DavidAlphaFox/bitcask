@@ -2,6 +2,10 @@
 
 English version: [`CHANGELOG_EN.md`](CHANGELOG_EN.md)。版本号与仓库根目录的 bitcask 同步。
 
+## [16.1.1] — 2026-12-16
+
+本应用没有变化，版本号跟随 `bitcask` 16.1.1（libbitcask 升 15.1.1）。明细见根目录 `CHANGELOG.md`。
+
 ## [16.1.0] — 2026-12-15
 
 本应用没有变化，版本号跟随 `bitcask` 16.1.0（libbitcask 升 15.1.0）。明细见根目录 `CHANGELOG.md`。
